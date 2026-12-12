@@ -66,7 +66,9 @@
     .toggle-btn.active-out{background:#111;border-color:#111;color:#fff}
 
     /* Variants */
-    .variant-row{display:grid;grid-template-columns:90px 90px 90px 70px 32px;gap:8px;margin-bottom:8px;align-items:center}
+    .variant-row{display:grid;grid-template-columns:repeat(3,minmax(76px,1fr)) 66px 96px 110px 32px;gap:8px;margin-bottom:8px;align-items:center;min-width:572px}
+    #variant-rows{overflow-x:auto}
+    .variant-row input{min-width:0;width:100%;box-sizing:border-box}
     .variant-row input,.variant-row select{margin:0}
     .var-del{background:none;border:1px solid var(--border);cursor:pointer;font-size:14px;padding:0;height:38px;width:32px;display:flex;align-items:center;justify-content:center;color:var(--gray)}
     .var-del:hover{border-color:#c00;color:#c00}
@@ -172,6 +174,7 @@
     <!-- Variants -->
     <div class="field">
       <label>Variants &amp; Stock Qty</label>
+      <div class="variant-row" style="min-width:0;display:flex;flex-wrap:wrap;font-size:11px;color:var(--gray);gap:8px">Size · Color · Style · Stock Qty · Price (USD) · Sale Price (USD) (optional)</div>
       <div id="variant-rows"></div>
       <button type="button" class="btn outline" style="margin-top:8px;font-size:11px;padding:6px 14px" onclick="addVariantRow()">+ Add Variant</button>
     </div>
@@ -278,11 +281,12 @@
     try {
       const [prodRes, invRes, customRes] = await Promise.all([
         fetch('/products.json'),
-        fetch('/api/checkout?action=inventory'),
+        fetch(`/api/checkout?action=inventory&pw=${encodeURIComponent(password)}`),
         fetch(`/api/checkout?action=products&pw=${encodeURIComponent(password)}`)
       ]);
       if (prodRes.ok) allProducts = await prodRes.json();
-      if (invRes.ok) { const d = await invRes.json(); overrides = d.inventory || {}; }
+      if (!invRes.ok) throw new Error('Could not load saved variant prices');
+      const inventoryData = await invRes.json(); overrides = inventoryData.inventory || {};
       if (customRes.ok) { const d = await customRes.json(); customProducts = d.products || []; }
       buildCatFilter();
       renderList();
@@ -419,26 +423,30 @@
     updateStockButtons();
     updateDiscountPreview();
 
-    // Variant qtys
+    // Keep catalog stock compatibility; persist admin-only combination prices separately.
     const varQtys = ov.variant_qtys || {};
     const rows = document.getElementById('variant-rows');
     rows.innerHTML = '';
-    const knownValues = new Set();
-    if (p.variants && p.variants.length) {
-      p.variants.forEach(v => {
-        knownValues.add(v.option1_value);
-        const row = document.createElement('div');
-        row.className = 'variant-row';
-        row.innerHTML = `
-          <input type="text" value="${esc(v.option1_value)}" readonly style="background:var(--light);color:var(--gray)">
-          <input type="number" min="0" data-var="${esc(v.option1_value)}" value="${varQtys[v.option1_value] ?? v.qty}">
-          <span></span>`;
-        rows.appendChild(row);
-      });
-    }
-    // Sizes added via "+ Add Variant" that aren't part of the static catalog entry
+    const saved = ov.admin_variants || [];
+    const key = v => JSON.stringify([v.option1_value || '', v.option2_value || '', v.option3_value || '']);
+    const known = new Set();
+    (p.variants || []).forEach(v => {
+      const prior = saved.find(x => key(x) === key(v));
+      known.add(key(v));
+      addVariantRow(v.option1_value || '', v.option2_value || '', v.option3_value || '',
+        prior?.qty ?? varQtys[v.option1_value] ?? v.qty,
+        prior?.admin_price ?? v.price ?? p.price, prior?.admin_sale_price ?? '', true);
+    });
+    saved.forEach(v => {
+      if (known.has(key(v))) return;
+      known.add(key(v));
+      addVariantRow(v.option1_value || '', v.option2_value || '', v.option3_value || '', v.qty,
+        v.admin_price, v.admin_sale_price);
+    });
     Object.keys(varQtys).forEach(sizeVal => {
-      if (!knownValues.has(sizeVal)) addVariantRow(sizeVal, '', '', varQtys[sizeVal]);
+      if (!(p.variants || []).some(v => v.option1_value === sizeVal) &&
+          !saved.some(v => v.option1_value === sizeVal))
+        addVariantRow(sizeVal, '', '', varQtys[sizeVal], ov.price ?? p.price);
     });
     renderSaveRow(false);
     document.getElementById('editor-overlay').classList.add('open');
@@ -476,7 +484,7 @@
     // Variants
     const rows = document.getElementById('variant-rows');
     rows.innerHTML = '';
-    (p.variants || []).forEach(v => addVariantRow(v.option1_value, v.option2_value || '', v.option3_value || '', v.qty));
+    (p.variants || []).forEach(v => addVariantRow(v.option1_value, v.option2_value || '', v.option3_value || '', v.qty, v.admin_price ?? v.price ?? p.price, v.admin_sale_price ?? '', false, v.price, p.price));
 
     renderSaveRow(true);
     document.getElementById('editor-overlay').classList.add('open');
@@ -495,16 +503,20 @@
   }
 
   // ── Variants ──────────────────────────────────────────────────
-  function addVariantRow(size = '', color = '', style = '', qty = 0) {
+  function addVariantRow(size = '', color = '', style = '', qty = 0, price = '', salePrice = '', locked = false, legacyPrice, basePrice) {
     const rows = document.getElementById('variant-rows');
     const div = document.createElement('div');
     div.className = 'variant-row';
+    if (legacyPrice != null) { div.dataset.legacyPrice = String(legacyPrice); div.dataset.basePrice = String(basePrice); }
+    const readOnly = locked ? 'readonly style="background:var(--light);color:var(--gray)"' : '';
     div.innerHTML = `
-      <input type="text" placeholder="Size (e.g. S)" value="${esc(String(size))}">
-      <input type="text" placeholder="Color (optional)" value="${esc(String(color))}">
-      <input type="text" placeholder="Style (optional)" value="${esc(String(style))}">
-      <input type="number" min="0" placeholder="Qty" value="${qty}">
-      <button class="var-del" onclick="this.parentElement.remove()">✕</button>`;
+      <input type="text" ${readOnly} aria-label="Size" placeholder="Size (e.g. S)" value="${esc(String(size))}">
+      <input type="text" ${readOnly} aria-label="Color" placeholder="Color (optional)" value="${esc(String(color))}">
+      <input type="text" ${readOnly} aria-label="Style" placeholder="Style (optional)" value="${esc(String(style))}">
+      <input type="number" min="0" aria-label="Stock Qty" placeholder="Qty" value="${esc(String(qty))}">
+      <input type="number" min="0" step="0.01" aria-label="Price (USD)" placeholder="Price (USD)" title="Price (USD)" value="${esc(String(price ?? ''))}">
+      <input type="number" min="0" step="0.01" aria-label="Sale Price (USD)" placeholder="Sale Price (USD)" title="Sale Price (USD), optional" value="${esc(String(salePrice ?? ''))}">
+      ${locked ? '<span></span>' : '<button type="button" class="var-del" onclick="this.parentElement.remove()">✕</button>'}`;
     rows.appendChild(div);
   }
 
@@ -519,7 +531,15 @@
       const styleVal = inputs[2].value.trim();
       const qty = parseInt(inputs[3].value) || 0;
       if (!sizeVal && !colorVal && !styleVal) return;
-      const v = { price, qty };
+      const admin_price = inputs[4].value.trim() === '' ? price : Number(inputs[4].value);
+      const admin_sale_price = inputs[5].value.trim() === '' ? null : Number(inputs[5].value);
+      if (!Number.isFinite(admin_price) || admin_price < 0) throw new Error('Variant price must be a non-negative number');
+      if (admin_sale_price !== null && (!Number.isFinite(admin_sale_price) || admin_sale_price < 0 || admin_sale_price >= admin_price)) {
+        throw new Error('Variant Sale price must be less than the regular price');
+      }
+      const legacyPrice = row.dataset?.legacyPrice !== undefined && Number(row.dataset.basePrice) === price
+        ? Number(row.dataset.legacyPrice) : price;
+      const v = { price: legacyPrice, qty, admin_price, admin_sale_price };
       if (sizeVal) { v.option1_name = 'Size'; v.option1_value = sizeVal; }
       if (colorVal) { v.option2_name = 'Color'; v.option2_value = colorVal; }
       if (styleVal) { v.option3_name = 'Style'; v.option3_value = styleVal; }
@@ -637,19 +657,12 @@
       if (editingMode === 'edit-override') {
         // Save to product_overrides
         const variant_qtys = {};
-        document.querySelectorAll('#variant-rows .variant-row').forEach(row => {
-          const inputs = row.querySelectorAll('input');
-          if (inputs.length === 2) {
-            // existing catalog size: [readonly size, qty]
-            variant_qtys[inputs[0].value.trim()] = parseInt(inputs[1].value) || 0;
-          } else if (inputs.length === 4) {
-            // manually added size via "+ Add Variant": [size, color, style, qty] — only size is stored here
-            const sizeVal = inputs[0].value.trim();
-            if (sizeVal) variant_qtys[sizeVal] = parseInt(inputs[3].value) || 0;
-          }
+        const admin_variants = getVariants();
+        admin_variants.forEach(v => {
+          if (v.option1_value) variant_qtys[v.option1_value] = v.qty;
         });
         body = {
-          action: 'product-update', password,
+          action: 'product-update', password, admin_variants,
           handle: editingHandle,
           in_stock: editingInStock,
           price: document.getElementById('ed-price').value,

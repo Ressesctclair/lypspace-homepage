@@ -3,6 +3,7 @@ const { Resend } = require('resend');
 
 const FROM_EMAIL = process.env.FROM_EMAIL || 'onboarding@resend.dev';
 const MEMBER_COUPON_ID = 'member-15pct-off';
+const ADMIN_VARIANT_PREFIX = 'admin_variant_prices:';
 
 module.exports = async (req, res) => {
   req.query = req.query || {};
@@ -18,6 +19,24 @@ module.exports = async (req, res) => {
     const map = {};
     (data || []).forEach(r => { map[r.handle] = r; });
     (customData || []).forEach(r => { if (!map[r.handle]) map[r.handle] = r; });
+    // Admin-only variant pricing uses existing site_settings text storage; no schema migration.
+    if (req.query.pw && req.query.pw === process.env.ADMIN_PASSWORD) {
+      const { data: saved, error } = await supabase.from('site_settings')
+        .select('key,value').like('key', ADMIN_VARIANT_PREFIX + '%');
+      if (error) return res.status(500).json({ error: 'Could not load variant prices' });
+      for (const row of saved || []) {
+        if (!row.key.startsWith(ADMIN_VARIANT_PREFIX)) continue;
+        const handle = row.key.slice(ADMIN_VARIANT_PREFIX.length);
+        if (!Object.hasOwn(map, handle)) map[handle] = { handle };
+        try {
+          const variants = JSON.parse(row.value);
+          if (!Array.isArray(variants)) throw new Error('Invalid variants');
+          map[handle].admin_variants = variants;
+        } catch {
+          return res.status(500).json({ error: 'Could not read saved variant prices' });
+        }
+      }
+    }
     return res.status(200).json({ inventory: map });
   }
 
@@ -115,7 +134,7 @@ module.exports = async (req, res) => {
     const supabase = getSupabase();
     const { data } = await supabase.from('site_settings').select('key,value');
     const settings = {};
-    (data || []).forEach(r => { settings[r.key] = r.value; });
+    (data || []).forEach(r => { if (!r.key.startsWith(ADMIN_VARIANT_PREFIX)) settings[r.key] = r.value; });
     return res.status(200).json({ settings });
   }
 
@@ -206,7 +225,7 @@ module.exports = async (req, res) => {
 
   // ── Product update (admin) ───────────────────────────────────────
   if (action === 'product-update') {
-    const { password, handle, in_stock, price, sale_price, description, variant_qtys } = req.body || {};
+    const { password, handle, in_stock, price, sale_price, description, variant_qtys, admin_variants } = req.body || {};
     if (password !== process.env.ADMIN_PASSWORD) return res.status(401).json({ error: 'Unauthorized' });
     if (!handle) return res.status(400).json({ error: 'handle required' });
     const supabase = getSupabase();
@@ -216,8 +235,18 @@ module.exports = async (req, res) => {
     if (sale_price !== undefined) update.sale_price = sale_price === '' ? null : parseFloat(sale_price);
     if (description !== undefined) update.description = description;
     if (variant_qtys !== undefined) update.variant_qtys = variant_qtys;
+    if (admin_variants !== undefined && !Array.isArray(admin_variants)) {
+      return res.status(400).json({ error: 'Invalid variant prices' });
+    }
     const { error } = await supabase.from('product_overrides').upsert(update);
     if (error) { console.error('[checkout] product-update failed', error); return res.status(500).json({ error: 'Save failed: ' + error.message }); }
+    if (admin_variants !== undefined) {
+      const { error: pricesError } = await supabase.from('site_settings').upsert({
+        key: ADMIN_VARIANT_PREFIX + handle, value: JSON.stringify(admin_variants),
+        updated_at: new Date().toISOString()
+      });
+      if (pricesError) return res.status(500).json({ error: 'Variant price save failed: ' + pricesError.message });
+    }
     return res.status(200).json({ ok: true });
   }
 
