@@ -569,3 +569,25 @@ test('charges the verified combination price and refuses a stale or manipulated 
   await handler({method:'POST',body:{...body,amount:62}},fresh);
   expect(mockCreate.mock.calls[0][0].line_items[0]).toMatchObject({price_data:{unit_amount:6200},quantity:2});
 });
+
+test('color-only save confirms the written variant JSON and does not write price or other product fields',async()=>{
+ process.env.ADMIN_PASSWORD='test-color-pw';
+ const variants=[{option1_value:'S',option3_value:'Light green',qty:2,price:88.23},
+ {option1_value:'S',option3_value:'Dark green',qty:3,price:88.23,style_swatch_color:'#80843f'}];
+ let written;
+ const eqRead=jest.fn().mockReturnValue({maybeSingle:async()=>({data:{variants}})});
+ const update=jest.fn(value=>{written=value;return{eq:()=>({select:()=>({maybeSingle:async()=>({data:{variants:written.variants}})})})}});
+ getSupabase.mockReturnValue({from:jest.fn(()=>({select:()=>({eq:eqRead}),update}))});
+ Stripe.mockReturnValue({});
+ const body={action:'save-color-swatch',password:'test-color-pw',handle:'bikini-12',kind:'custom',slot:3,label:'Dark green',color:'#b6c37a'};
+ const res=makeRes();
+ await handler({method:'POST',body},res);
+ expect(res.status).toHaveBeenCalledWith(200);
+ expect(Object.keys(written)).toEqual(['variants']);
+ expect(written.variants[0]).toEqual(variants[0]);
+ expect(written.variants[1]).toEqual({...variants[1],style_swatch_color:'#b6c37a'});
+ expect(res.json).toHaveBeenCalledWith({ok:true,variants:written.variants});
+ const denied=makeRes();await handler({method:'POST',body:{...body,password:'wrong'}},denied);
+ expect(denied.status).toHaveBeenCalledWith(401);
+ delete process.env.ADMIN_PASSWORD;
+});

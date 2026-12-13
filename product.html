@@ -242,6 +242,8 @@
     document.querySelectorAll('a[href="/catalog"]').forEach(a => { a.href = catalogHref; });
 
     const handle = new URLSearchParams(location.search).get('h');
+    let sourceProduct=null, sourceIsCustom=false, refreshingSwatches=false, lastSwatchRefresh=0, swatchRefreshQueued=false;
+    let swatchHydrationRun=0;
 
     async function init() {
       if (!handle) { showNotFound(); return; }
@@ -256,7 +258,10 @@
         const cd = await customRes.json();
         customProducts = (cd.products || []).map(p => ({ ...p, images: p.images || [], variants: p.variants || [] }));
       }
-      product = customProducts.find(p => p.handle === handle) || products.find(p => p.handle === handle);
+      const custom=customProducts.find(p=>p.handle===handle);
+      sourceIsCustom=!!custom;
+      sourceProduct=custom||products.find(p=>p.handle===handle);
+      product=sourceProduct;
       if (!product) { showNotFound(); return; }
 
       let invMap = {};
@@ -346,21 +351,21 @@
             const key = variantOptionName(v,1);
             if (!optGroups[key]) optGroups[key] = [];
             if (!optGroups[key].find(x => x.value === v.option1_value)) {
-              optGroups[key].push({ value: v.option1_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option1_value===v.option1_value && ColorSwatches.validHex(w.size_swatch_color))?.size_swatch_color });
+              optGroups[key].push({ value: v.option1_value, qty: v.qty, price: v.price, slot:1, swatch: product.variants.find(w=>w.option1_value===v.option1_value && ColorSwatches.validHex(w.size_swatch_color))?.size_swatch_color });
             }
           }
           if (variantOptionName(v,2)) {
             const key2 = variantOptionName(v,2);
             if (!opt2Groups[key2]) opt2Groups[key2] = [];
             if (!opt2Groups[key2].find(x => x.value === v.option2_value)) {
-              opt2Groups[key2].push({ value: v.option2_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option2_value===v.option2_value && ColorSwatches.validHex(w.swatch_color))?.swatch_color });
+              opt2Groups[key2].push({ value: v.option2_value, qty: v.qty, price: v.price, slot:2, swatch: product.variants.find(w=>w.option2_value===v.option2_value && ColorSwatches.validHex(w.swatch_color))?.swatch_color });
             }
           }
           if (variantOptionName(v,3)) {
             const key3 = variantOptionName(v,3);
             if (!opt3Groups[key3]) opt3Groups[key3] = [];
             if (!opt3Groups[key3].find(x => x.value === v.option3_value)) {
-              opt3Groups[key3].push({ value: v.option3_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option3_value===v.option3_value && ColorSwatches.validHex(w.style_swatch_color))?.style_swatch_color });
+              opt3Groups[key3].push({ value: v.option3_value, qty: v.qty, price: v.price, slot:3, swatch: product.variants.find(w=>w.option3_value===v.option3_value && ColorSwatches.validHex(w.style_swatch_color))?.style_swatch_color });
             }
           }
         });
@@ -381,7 +386,7 @@
         const out=o.qty<=0?' out':'';
         const reference=ColorSwatches.reference(o.value);
         const manual=ColorSwatches.validHex(o.swatch);
-        const common=`data-opt="${esc(name)}" data-val="${esc(o.value)}" onclick="selectVariant(this.dataset.opt,this.dataset.val)"`;
+        const common=`data-opt="${esc(name)}" data-val="${esc(o.value)}" data-slot="${o.slot||0}" onclick="selectVariant(this.dataset.opt,this.dataset.val)"`;
         if(reference||manual){
         const color=manual?o.swatch:reference;
         return `<button type="button" class="var-btn color-swatch${out}" ${common} aria-label="${esc(o.value)}" aria-pressed="false" title="${esc(o.value)}" data-swatch-source="${manual?'manual':'reference'}" style="--swatch-color:${color}"><span class="color-swatch-dot" aria-hidden="true"></span></button>`;
@@ -447,13 +452,17 @@
     }
 
     async function hydrateColorSwatches() {
+      const run=++swatchHydrationRun;
       const buttons=[...document.querySelectorAll('.color-swatch[data-swatch-source="reference"]')];
       if(!buttons.length) return;
       const urls=(product.images||[]).filter(url=>!MediaType.isVideoUrl(url));
       const labels=[...new Set(buttons.map(b=>b.dataset.val))];
       try {
         await ColorSwatches.extract(urls,labels,colors=>{
+          if(run!==swatchHydrationRun)return;
           buttons.forEach(b=>{
+            // Manual corrections always win over any in-flight photo analysis.
+            if(b.dataset.swatchSource==='manual')return;
             const color=colors[b.dataset.val];
             if(ColorSwatches.validHex(color)){
               b.style.setProperty('--swatch-color',color);
@@ -463,8 +472,68 @@
           });
         });
       } catch {}
-      buttons.forEach(b=>{if(b.dataset.swatchSource!=='photo')b.title=b.dataset.val+' (approximate color)';});
+      if(run===swatchHydrationRun)buttons.forEach(b=>{if(b.dataset.swatchSource==='reference')b.title=b.dataset.val+' (approximate color)';});
     }
+
+    // Refresh only color presentation on returning from an admin tab. Never
+    // reset selection, product gallery, quantity, or the cart.
+    function applyLiveSwatch(button,manual) {
+      const label=button.dataset.val, ref=ColorSwatches.reference(label);
+      if(ColorSwatches.validHex(manual)){
+        if(!button.classList.contains('color-swatch')){
+          button.classList.add('color-swatch');button.replaceChildren();
+          const dot=document.createElement('span');dot.className='color-swatch-dot';dot.setAttribute('aria-hidden','true');button.appendChild(dot);
+        }
+        button.setAttribute('aria-label',label);button.setAttribute('aria-pressed',String(button.classList.contains('active')));
+        button.title=label;button.dataset.swatchSource='manual';button.style.setProperty('--swatch-color',manual);
+      }else if(button.dataset.swatchSource==='manual'){
+        if(ref){
+          button.dataset.swatchSource='reference';button.style.setProperty('--swatch-color',ref);
+        }else{
+          button.classList.remove('color-swatch');button.textContent=label;button.removeAttribute('aria-label');button.removeAttribute('aria-pressed');
+          button.removeAttribute('title');delete button.dataset.swatchSource;button.style.removeProperty('--swatch-color');
+        }
+      }
+    }
+    async function refreshLiveSwatches(force=false) {
+      if(!product||!sourceProduct)return;
+      if(refreshingSwatches){if(force)swatchRefreshQueued=true;return;}
+      if(!force&&Date.now()-lastSwatchRefresh<1000)return;
+      refreshingSwatches=true;lastSwatchRefresh=Date.now();
+      try{
+        const admin=localStorage.getItem('lypspace_admin_pw');
+        const [invRes,customRes]=await Promise.all([
+          fetch('/api/checkout?action=inventory&pricing=1',{cache:'no-store'}),
+          sourceIsCustom?fetch('/api/checkout?action=products'+(admin?'&pw='+encodeURIComponent(admin):''),{cache:'no-store'}):Promise.resolve(null)
+        ]);
+        if(!invRes.ok||(sourceIsCustom&&!customRes?.ok))return;
+        const inv=(await invRes.json()).inventory||{};
+        const base=sourceIsCustom?(await customRes.json()).products.find(p=>p.handle===handle):sourceProduct;
+        if(!base)return;
+        const fresh=VariantPricing.merge(base,inv[handle]||{});
+        let needsAuto=false;
+        document.querySelectorAll('.var-btn[data-slot]').forEach(button=>{
+          const slot=Number(button.dataset.slot),label=button.dataset.val,field=ColorSwatches.swatchField(slot);
+          if(!field)return;
+          const manual=fresh.variants.find(v=>v['option'+slot+'_value']===label&&ColorSwatches.validHex(v[field]))?.[field];
+          const previous=button.dataset.swatchSource;
+          applyLiveSwatch(button,manual);
+          if(previous==='manual'&&button.dataset.swatchSource==='reference')needsAuto=true;
+        });
+        if(needsAuto)hydrateColorSwatches();
+      }catch{}finally{
+        refreshingSwatches=false;
+        if(swatchRefreshQueued){swatchRefreshQueued=false;refreshLiveSwatches(true);}
+      }
+    }
+    window.addEventListener('storage',event=>{
+      if(event.key==='lypspace_swatch_change'){
+        try{if(JSON.parse(event.newValue||'{}').handle===handle)refreshLiveSwatches(true);}catch{}
+      }
+    });
+    window.addEventListener('focus',()=>refreshLiveSwatches());
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLiveSwatches();});
+    window.addEventListener('pageshow',event=>{if(event.persisted)refreshLiveSwatches(true);});
 
     let _imgScale = 1, _panX = 0, _panY = 0;
     function applyTransform(imgEl) {

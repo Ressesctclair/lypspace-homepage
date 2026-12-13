@@ -192,7 +192,7 @@
       <button type="button" class="btn outline" style="margin-top:8px;font-size:11px;padding:6px 14px" onclick="addVariantRow()">+ Add Variant</button>
       <section id="swatch-settings" hidden>
         <h3>Color swatches · From product photos</h3>
-        <p style="font-size:11px;color:var(--gray);line-height:1.5">Colors are detected in any option (Size, Color or Style). Pick a spot on a product photo to correct the color. Save the product to apply.</p>
+        <p style="font-size:11px;color:var(--gray);line-height:1.5">Colors are detected in any option (Size, Color or Style). Pick a spot on a product photo to correct the color. Use Save color to apply only that color immediately, or Save the product to apply all edits.</p>
         <div id="swatch-controls"></div>
         <div id="swatch-picker" hidden>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -204,7 +204,10 @@
           <canvas id="swatch-photo-canvas" aria-label="Click a point on the selected product photo to sample its color" onclick="pickPhotoColor(event)" hidden></canvas>
           <img id="swatch-photo-fallback" alt="Product photo for color sampling" hidden>
           <button id="swatch-eyedropper" class="btn outline" type="button" onclick="pickScreenColor()" hidden>Use browser eyedropper</button>
-          <p id="swatch-pick-status" role="status"></p>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+            <button type="button" id="swatch-save-current" class="btn" onclick="savePickedColor()" hidden>Save color</button>
+            <p id="swatch-pick-status" role="status"></p>
+          </div>
         </div>
       </section>
     </div>
@@ -281,6 +284,7 @@
   let editingMode = 'edit-override'; // 'edit-override' | 'edit-custom' | 'create'
   let editingInStock = true;
   let swatchEdits = new Map();
+  let swatchSaved = new Map(), swatchSavePending = false, productSavePending = false;
   let swatchRenderToken = 0, swatchPickToken = 0, swatchTimer;
   let swatchPicking = null;
 
@@ -602,11 +606,12 @@
   // ── Photo color sampling ──────────────────────────────────────
   function resetColorSwatches(variants) {
     clearTimeout(swatchTimer); ++swatchRenderToken;
-    closeColorPicker(); swatchEdits=new Map();
+    closeColorPicker(); swatchEdits=new Map(); swatchSaved=new Map();
     for(const v of variants)for(let slot=1;slot<=3;slot++){
       const value=v['option'+slot+'_value'], swatch=v[ColorSwatches.swatchField(slot)];
       if(value&&ColorSwatches.validHex(swatch))swatchEdits.set(ColorSwatches.swatchKey(slot,value),swatch);
     }
+    swatchSaved=new Map(swatchEdits);
   }
   function swatchPhotos() {
     const urls=editingMode==='edit-override'
@@ -640,20 +645,25 @@
     other.appendChild(summary);
     for(const [key,{label,slot}] of labels){
       const manual=swatchEdits.get(key), reference=ColorSwatches.reference(label);
+      const dirty=(manual||null)!==(swatchSaved.get(key)||null);
       const row=document.createElement('div');row.className='swatch-admin-row';
       const dot=document.createElement('span');dot.className='swatch-admin-dot';dot.style.backgroundColor=manual||reference||'transparent';
       const meta=document.createElement('span');meta.className='swatch-admin-meta';meta.textContent=label+(slot===2?'':' · '+(slot===1?'Size':'Style'));
       const source=document.createElement('span');source.className='swatch-admin-source';
-      source.textContent=manual?'Manual · '+manual:reference?'Auto · sampling photo…':'Text option · choose photo to make a swatch';
+      source.textContent=manual?'Manual · '+manual+(dirty?' · unsaved':' · saved'):(dirty?'Unsaved · ':'')+(reference?'Auto · sampling photo…':'Text option · choose photo to make a swatch');
       meta.appendChild(source);
       const pick=document.createElement('button');pick.type='button';pick.className='btn outline';pick.textContent='Pick from photo';pick.disabled=!urls.length;
-      pick.onclick=()=>openColorPicker(key,label);
+      pick.onclick=()=>openColorPicker(key,label,slot);
       row.append(dot,meta,pick);
+      if(editingMode!=='create'&&(manual||dirty)){
+        const save=document.createElement('button');save.type='button';save.className='btn';save.textContent=swatchSavePending?'Saving…':'Save color';save.disabled=swatchSavePending;
+        save.onclick=()=>saveColorSwatch(key,label,slot);row.appendChild(save);
+      }
       if(manual){
         const reset=document.createElement('button');reset.type='button';reset.className='btn outline';reset.textContent='Use auto';
-        reset.onclick=()=>{swatchEdits.delete(key);refreshColorSwatches();};row.appendChild(reset);
-      }else if(reference){auto.push(label);previews.set(key,{dot,source,reference,label});}
-      if(manual||reference||slot===2)controls.appendChild(row);else other.appendChild(row);
+        reset.disabled=swatchSavePending;reset.onclick=()=>{swatchEdits.delete(key);refreshColorSwatches();};row.appendChild(reset);
+      }else if(reference){auto.push(label);previews.set(key,{dot,source,reference,label,dirty});}
+      if(manual||reference||slot===2||dirty)controls.appendChild(row);else other.appendChild(row);
     }
     if(other.children.length>1)controls.appendChild(other);
     if(auto.length){
@@ -662,22 +672,23 @@
         for(const preview of previews.values()){
           const label=preview.label;
           if(ColorSwatches.validHex(colors[label])){
-            preview.dot.style.backgroundColor=colors[label];preview.source.textContent='Auto · photo '+colors[label];
+            preview.dot.style.backgroundColor=colors[label];preview.source.textContent=(preview.dirty?'Unsaved · ':'')+'Auto · photo '+colors[label];
           }
         }
       }).then(colors=>{
         if(token!==swatchRenderToken)return;
-        for(const preview of previews.values())if(!colors[preview.label])preview.source.textContent='Approximate · pick from photo to correct';
+        for(const preview of previews.values())if(!colors[preview.label])preview.source.textContent=(preview.dirty?'Unsaved · ':'')+'Approximate · pick from photo to correct';
       }).catch(()=>{});
     }
   }
-  function openColorPicker(key,label) {
+  function openColorPicker(key,label,slot) {
     const urls=swatchPhotos();if(!urls.length)return;
     const select=document.getElementById('swatch-photo-select');
     select.replaceChildren(...urls.map((url,i)=>{
       const opt=document.createElement('option');opt.value=url;opt.textContent='Photo '+(i+1);return opt;
     }));
-    swatchPicking={key,label};
+    swatchPicking={key,label,slot};
+    const save=document.getElementById('swatch-save-current');save.hidden=editingMode==='create';save.disabled=swatchSavePending||!ColorSwatches.validHex(swatchEdits.get(key));
     document.getElementById('swatch-picker-title').textContent='Pick color: '+label;
     document.getElementById('swatch-picker').hidden=false;
     loadColorPickerPhoto();
@@ -688,6 +699,7 @@
     document.getElementById('swatch-photo-canvas').hidden=true;
     const fallback=document.getElementById('swatch-photo-fallback');fallback.hidden=true;fallback.removeAttribute('src');
     document.getElementById('swatch-eyedropper').hidden=true;
+    document.getElementById('swatch-save-current').hidden=true;
   }
   async function loadColorPickerPhoto() {
     if(!swatchPicking)return;
@@ -713,8 +725,49 @@
   function commitColorSample(hex) {
     if(!swatchPicking||!ColorSwatches.validHex(hex))return;
     swatchEdits.set(swatchPicking.key,hex);
-    document.getElementById('swatch-pick-status').textContent='Selected '+hex+' — save the product to apply.';
+    document.getElementById('swatch-pick-status').textContent='Selected '+hex+' — '+(editingMode==='create'?'save the product to apply.':'click Save color to apply.');
+    document.getElementById('swatch-save-current').disabled=swatchSavePending;
     refreshColorSwatches();
+  }
+  function notifySwatchChanged(handle){
+    try{localStorage.setItem('lypspace_swatch_change',JSON.stringify({handle,time:Date.now()}));}catch{}
+  }
+  function savePickedColor(){
+    if(swatchPicking)saveColorSwatch(swatchPicking.key,swatchPicking.label,swatchPicking.slot);
+  }
+  async function saveColorSwatch(key,label,slot){
+    if(swatchSavePending||editingMode==='create'||!editingHandle)return;
+    if(productSavePending){alert('Please wait until the product is saved.');return;}
+    const handle=editingHandle, kind=editingMode==='edit-override'?'catalog':'custom';
+    const color=swatchEdits.get(key)||null;
+    const status=document.getElementById('swatch-pick-status');
+    const pickerButton=document.getElementById('swatch-save-current');
+    swatchSavePending=true; pickerButton.disabled=true;
+    status.textContent='Saving '+label+'…';
+    refreshColorSwatches();
+    try{
+      const r=await fetch('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save-color-swatch',password,handle,kind,slot,label,color})});
+      const d=await r.json();
+      if(!r.ok||!d.ok||!Array.isArray(d.variants))throw new Error(d.error||'Color save failed. Try again.');
+      if(kind==='custom'){
+        const p=customProducts.find(p=>p.handle===handle);
+        if(p)p.variants=d.variants;
+      }else{
+        if(!overrides[handle])overrides[handle]={};
+        overrides[handle].admin_variants=d.variants;
+      }
+      notifySwatchChanged(handle);
+      if(editingHandle===handle){
+        if(color)swatchSaved.set(key,color);else swatchSaved.delete(key);
+        status.textContent='Saved and verified: '+label+(color?' · '+color:' · Auto');
+      }
+    }catch(err){
+      if(editingHandle===handle)status.textContent=err.message+' Your selected color is still here.';
+      alert(err.message);
+    }finally{
+      swatchSavePending=false;
+      if(editingHandle===handle){pickerButton.disabled=false;refreshColorSwatches();}
+    }
   }
   function pickPhotoColor(event) {
     if(!swatchPicking)return;
@@ -828,6 +881,7 @@
   async function saveProduct() {
     const msgEl = document.getElementById('ed-msg');
     msgEl.style.display = 'none';
+    if(swatchSavePending||productSavePending){msgEl.textContent='Please wait until the current save finishes.';msgEl.className='msg err';msgEl.style.display='block';return;}
 
     const price = parseFloat(document.getElementById('ed-price').value) || 0;
     const salePriceRaw = document.getElementById('ed-sale-price').value;
@@ -839,6 +893,7 @@
       return;
     }
 
+    productSavePending=true;
     try {
       let body, url = '/api/checkout', method = 'POST';
 
@@ -903,13 +958,27 @@
 
       // Refresh custom products list
       if (editingMode !== 'edit-override') {
-        const cr = await fetch(`/api/checkout?action=products&pw=${encodeURIComponent(password)}`);
-        if (cr.ok) { const cd = await cr.json(); customProducts = cd.products || []; }
+        const savedHandle=d.handle||body.handle;
+        const oldProduct=customProducts.find(p=>p.handle===savedHandle);
+        const snapshot={...oldProduct,handle:savedHandle,title:body.title,type:body.type,price:Number(body.price)||0,
+          sale_price:body.sale_price?Number(body.sale_price):null,description:body.description,images:body.images,variants:body.variants,
+          unlisted:body.unlisted,total_qty:body.variants.reduce((n,v)=>n+(Number(v.qty)||0),0)|| (body.unlisted?999999:0)};
+        customProducts=[snapshot,...customProducts.filter(p=>p.handle!==savedHandle)];
+        // A failed/stale list refresh must never replace a confirmed color edit.
+        try {
+          const cr=await fetch(`/api/checkout?action=products&pw=${encodeURIComponent(password)}`,{cache:'no-store'});
+          if(cr.ok){const cd=await cr.json();const fresh=cd.products||[];
+            const fromServer=fresh.find(p=>p.handle===savedHandle);
+            const signature=vs=>JSON.stringify((vs||[]).map(v=>[v.option1_value||'',v.option2_value||'',v.option3_value||'',v.size_swatch_color||null,v.swatch_color||null,v.style_swatch_color||null]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+            customProducts=fromServer&&signature(fromServer.variants)===signature(body.variants)?fresh:[snapshot,...fresh.filter(p=>p.handle!==savedHandle)];
+          }
+        }catch{}
       } else {
         if (!overrides[editingHandle]) overrides[editingHandle] = {};
         Object.assign(overrides[editingHandle], body);
       }
 
+      notifySwatchChanged(d.handle||body.handle);
       msgEl.textContent = 'Saved!' + renamedNotice;
       msgEl.className = 'msg ok';
       msgEl.style.display = 'block';
@@ -919,7 +988,7 @@
       msgEl.textContent = e.message;
       msgEl.className = 'msg err';
       msgEl.style.display = 'block';
-    }
+    } finally {productSavePending=false;}
   }
 
   // ── Delete custom ─────────────────────────────────────────────

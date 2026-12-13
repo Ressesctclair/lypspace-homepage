@@ -232,6 +232,43 @@ module.exports = async (req, res) => {
     return res.status(200).json({ subscribed: true });
   }
 
+  // ── Save a single color independently of the rest of the product ──
+  if (action === 'save-color-swatch') {
+    const {password,handle,kind,slot,label,color}=req.body||{};
+    if (!password || password!==process.env.ADMIN_PASSWORD) return res.status(401).json({error:'Unauthorized'});
+    if (typeof handle!=='string'||!handle||!['custom','catalog'].includes(kind)||![1,2,3].includes(slot)||
+        typeof label!=='string'||!label.trim()||(color!==null&&!/^#[0-9a-f]{6}$/i.test(String(color)))) {
+      return res.status(400).json({error:'Invalid color selection'});
+    }
+    const supabase=getSupabase();
+    const {patchSwatch,patchCatalogSwatch,verifySwatch}=require('./_lib/color-swatch-store');
+    try {
+      let variants;
+      if(kind==='custom'){
+        const {data,error}=await supabase.from('custom_products').select('variants').eq('handle',handle).maybeSingle();
+        if(error||!data)throw new Error('Could not load current product colors');
+        const updated=patchSwatch(data.variants,slot,label,color);
+        const result=await supabase.from('custom_products').update({variants:updated}).eq('handle',handle).select('variants').maybeSingle();
+        if(result.error||!result.data)throw new Error('Color save failed');
+        variants=result.data.variants;
+      }else{
+        const product=require('../products.json').find(p=>p.handle===handle);
+        if(!product)throw new Error('Product not found');
+        const key=ADMIN_VARIANT_PREFIX+handle;
+        const {data,error}=await supabase.from('site_settings').select('value').eq('key',key).maybeSingle();
+        if(error)throw new Error('Could not load current product colors');
+        const updated=patchCatalogSwatch(data?JSON.parse(data.value):[],product.variants,slot,label,color);
+        const result=await supabase.from('site_settings').upsert({key,value:JSON.stringify(updated),updated_at:new Date().toISOString()}).select('value').maybeSingle();
+        if(result.error||!result.data)throw new Error('Color save failed');
+        variants=JSON.parse(result.data.value);
+      }
+      if(!verifySwatch(variants,slot,label,color))throw new Error('Color save could not be verified; please try again.');
+      return res.status(200).json({ok:true,variants});
+    }catch(err){
+      return res.status(409).json({error:err.message});
+    }
+  }
+
   // ── Product update (admin) ───────────────────────────────────────
   if (action === 'product-update') {
     const { password, handle, in_stock, price, sale_price, description, variant_qtys, admin_variants } = req.body || {};
