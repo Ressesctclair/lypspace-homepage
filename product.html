@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Product — LYP SPACE</title>
   <script src="/js/i18n.js" defer></script>
-  <script src="/js/color-swatches.js?v=2" defer></script>
-  <script src="/js/variant-pricing.js" defer></script>
+  <script src="/js/color-swatches.js?v=3" defer></script>
+  <script src="/js/variant-pricing.js?v=3" defer></script>
   <script src="/js/cart.js" defer></script>
   <script src="/js/pannable.js" defer></script>
   <script src="/js/media-type.js" defer></script>
@@ -127,10 +127,10 @@
     .var-btn:hover { border-color: var(--black); }
     .var-btn.active { background: var(--black); border-color: var(--black); color: var(--white); }
     .var-btn.out { opacity: 0.4; cursor: not-allowed; text-decoration: line-through; }
-    .var-btn.color-swatch { width:36px;height:36px;min-width:36px;padding:3px;border-radius:50%;background:transparent;display:inline-flex;align-items:center;justify-content:center;position:relative; }
-    .var-btn.color-swatch.active { background:transparent;border:2px solid var(--black);padding:2px; }
-    .var-btn.color-swatch:focus-visible { outline:2px solid var(--black);outline-offset:3px; }
-    .color-swatch-dot { width:100%;height:100%;border-radius:50%;background:var(--swatch-color);border:1px solid rgba(0,0,0,.13); }
+    .var-btn.color-swatch { width:36px;height:36px;min-width:36px;padding:0;border:0;border-radius:50%;background:var(--swatch-color);display:inline-flex;align-items:center;justify-content:center;position:relative; }
+    .var-btn.color-swatch.active { background:var(--swatch-color);border:0;padding:0;transform:scale(1.12);box-shadow:0 3px 8px rgba(0,0,0,.20); }
+    .var-btn.color-swatch:focus-visible { outline:2px solid #969696;outline-offset:3px; }
+    .color-swatch-dot { width:100%;height:100%;border-radius:50%;background:var(--swatch-color);box-shadow:inset 0 0 0 1px rgba(0,0,0,.09); }
     .color-swatch.out::after { content:'';position:absolute;width:30px;height:1px;background:var(--black);transform:rotate(-45deg); }
 
 
@@ -301,6 +301,14 @@
       return name;
     }
 
+    function variantOptionName(v,slot) {
+      const value=v['option'+slot+'_value'], name=v['option'+slot+'_name'];
+      if(!value)return null;
+      if(name)return normOptName(name);
+      if(ColorSwatches.isSwatch(value,v[ColorSwatches.swatchField(slot)]))return 'Color';
+      return slot===1 ? 'SIZE' : null;
+    }
+
     const SIZE_ORDER = ['XXS','XS','S','M','L','XL','XXL','XXXL','2XL','3XL','4XL','5XL'];
     const SIZE_ORDER_BY_LENGTH = [...SIZE_ORDER].sort((a, b) => b.length - a.length);
     function leadingSizeIndex(str) {
@@ -335,24 +343,24 @@
       if (hasVariants) {
         product.variants.forEach(v => {
           if (v.option1_value) {
-            const key = normOptName(v.option1_name);
+            const key = variantOptionName(v,1);
             if (!optGroups[key]) optGroups[key] = [];
             if (!optGroups[key].find(x => x.value === v.option1_value)) {
-              optGroups[key].push({ value: v.option1_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option1_value===v.option1_value && ColorSwatches.validHex(w.swatch_color))?.swatch_color });
+              optGroups[key].push({ value: v.option1_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option1_value===v.option1_value && ColorSwatches.validHex(w.size_swatch_color))?.size_swatch_color });
             }
           }
-          if (v.option2_name && v.option2_value) {
-            const key2 = normOptName(v.option2_name);
+          if (variantOptionName(v,2)) {
+            const key2 = variantOptionName(v,2);
             if (!opt2Groups[key2]) opt2Groups[key2] = [];
             if (!opt2Groups[key2].find(x => x.value === v.option2_value)) {
               opt2Groups[key2].push({ value: v.option2_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option2_value===v.option2_value && ColorSwatches.validHex(w.swatch_color))?.swatch_color });
             }
           }
-          if (v.option3_name && v.option3_value) {
-            const key3 = normOptName(v.option3_name);
+          if (variantOptionName(v,3)) {
+            const key3 = variantOptionName(v,3);
             if (!opt3Groups[key3]) opt3Groups[key3] = [];
             if (!opt3Groups[key3].find(x => x.value === v.option3_value)) {
-              opt3Groups[key3].push({ value: v.option3_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option3_value===v.option3_value && ColorSwatches.validHex(w.swatch_color))?.swatch_color });
+              opt3Groups[key3].push({ value: v.option3_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option3_value===v.option3_value && ColorSwatches.validHex(w.style_swatch_color))?.style_swatch_color });
             }
           }
         });
@@ -371,8 +379,8 @@
 
       function renderOptButton(name, o) {
         const out=o.qty<=0?' out':'';
-        const reference=ColorSwatches.isColorOption(name) ? ColorSwatches.reference(o.value) : null;
-        const manual=ColorSwatches.isColorOption(name) && ColorSwatches.validHex(o.swatch);
+        const reference=ColorSwatches.reference(o.value);
+        const manual=ColorSwatches.validHex(o.swatch);
         const common=`data-opt="${esc(name)}" data-val="${esc(o.value)}" onclick="selectVariant(this.dataset.opt,this.dataset.val)"`;
         if(reference||manual){
         const color=manual?o.swatch:reference;
@@ -634,9 +642,9 @@
         if(b.classList.contains('color-swatch')) b.setAttribute('aria-pressed',String(b.dataset.val===val));
       });
       selectedVariant = product.variants.find(v => {
-        const k1 = v.option1_value ? normOptName(v.option1_name) : null;
-        const k2 = v.option2_name ? normOptName(v.option2_name) : null;
-        const k3 = v.option3_name ? normOptName(v.option3_name) : null;
+        const k1 = variantOptionName(v,1);
+        const k2 = variantOptionName(v,2);
+        const k3 = variantOptionName(v,3);
         const m1 = !k1 || !_selectedOpts[k1] || _selectedOpts[k1] === v.option1_value;
         const m2 = !k2 || !_selectedOpts[k2] || _selectedOpts[k2] === v.option2_value;
         const m3 = !k3 || !_selectedOpts[k3] || _selectedOpts[k3] === v.option3_value;
@@ -644,8 +652,8 @@
       }) || null;
       // Auto-highlight option2/option3 when the other dimensions are picked
       if (selectedVariant) {
-        if (selectedVariant.option2_name && selectedVariant.option2_value) {
-          const k2 = normOptName(selectedVariant.option2_name);
+        if (variantOptionName(selectedVariant,2)) {
+          const k2 = variantOptionName(selectedVariant,2);
           if (!_selectedOpts[k2]) {
             _selectedOpts[k2] = selectedVariant.option2_value;
             document.querySelectorAll(`.var-btn[data-opt="${k2}"]`).forEach(b => {
@@ -654,8 +662,8 @@
             });
           }
         }
-        if (selectedVariant.option3_name && selectedVariant.option3_value) {
-          const k3 = normOptName(selectedVariant.option3_name);
+        if (variantOptionName(selectedVariant,3)) {
+          const k3 = variantOptionName(selectedVariant,3);
           if (!_selectedOpts[k3]) {
             _selectedOpts[k3] = selectedVariant.option3_value;
             document.querySelectorAll(`.var-btn[data-opt="${k3}"]`).forEach(b => {

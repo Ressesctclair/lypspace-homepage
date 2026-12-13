@@ -4,7 +4,7 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Product Manager — LYP SPACE Admin</title>
-  <script src="/js/color-swatches.js?v=2" defer></script>
+  <script src="/js/color-swatches.js?v=3" defer></script>
   <script src="/js/media-type.js" defer></script>
   <style>
     *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -192,7 +192,7 @@
       <button type="button" class="btn outline" style="margin-top:8px;font-size:11px;padding:6px 14px" onclick="addVariantRow()">+ Add Variant</button>
       <section id="swatch-settings" hidden>
         <h3>Color swatches · From product photos</h3>
-        <p style="font-size:11px;color:var(--gray);line-height:1.5">Colors are sampled automatically. Pick a spot on a product photo to correct a color across all its sizes and styles. Save the product to apply.</p>
+        <p style="font-size:11px;color:var(--gray);line-height:1.5">Colors are detected in any option (Size, Color or Style). Pick a spot on a product photo to correct the color. Save the product to apply.</p>
         <div id="swatch-controls"></div>
         <div id="swatch-picker" hidden>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -586,13 +586,14 @@
       const legacyPrice = row.dataset?.legacyPrice !== undefined && Number(row.dataset.basePrice) === price
         ? Number(row.dataset.legacyPrice) : price;
       const v = { price: legacyPrice, qty, admin_price, admin_sale_price };
-      if (sizeVal) { v.option1_name = 'Size'; v.option1_value = sizeVal; }
-      if (colorVal) {
-        v.option2_name = 'Color'; v.option2_value = colorVal;
-        const swatch=swatchEdits.get(ColorSwatches.normalize(colorVal));
-        if(ColorSwatches.validHex(swatch)) v.swatch_color=swatch;
-      }
-      if (styleVal) { v.option3_name = 'Style'; v.option3_value = styleVal; }
+      [sizeVal,colorVal,styleVal].forEach((value,index)=>{
+        if(!value)return;
+        const slot=index+1;
+        v['option'+slot+'_name']=['Size','Color','Style'][index];
+        v['option'+slot+'_value']=value;
+        const swatch=swatchEdits.get(ColorSwatches.swatchKey(slot,value));
+        if(ColorSwatches.validHex(swatch))v[ColorSwatches.swatchField(slot)]=swatch;
+      });
       vars.push(v);
     });
     return vars;
@@ -602,9 +603,9 @@
   function resetColorSwatches(variants) {
     clearTimeout(swatchTimer); ++swatchRenderToken;
     closeColorPicker(); swatchEdits=new Map();
-    for(const v of variants){
-      if(v.option2_value && ColorSwatches.validHex(v.swatch_color))
-        swatchEdits.set(ColorSwatches.normalize(v.option2_value),v.swatch_color);
+    for(const v of variants)for(let slot=1;slot<=3;slot++){
+      const value=v['option'+slot+'_value'], swatch=v[ColorSwatches.swatchField(slot)];
+      if(value&&ColorSwatches.validHex(swatch))swatchEdits.set(ColorSwatches.swatchKey(slot,value),swatch);
     }
   }
   function swatchPhotos() {
@@ -622,19 +623,26 @@
     const token=++swatchRenderToken;
     const panel=document.getElementById('swatch-settings'), controls=document.getElementById('swatch-controls');
     const labels=new Map();
-    document.querySelectorAll('#variant-rows .variant-row input[aria-label="Color"]').forEach(input=>{
-      const label=input.value.trim(); if(label)labels.set(ColorSwatches.normalize(label),label);
+    document.querySelectorAll('#variant-rows .variant-row').forEach(row=>{
+      const inputs=row.querySelectorAll('input');
+      for(let slot=1;slot<=3;slot++){
+        const label=inputs[slot-1]?.value.trim();
+        if(label)labels.set(ColorSwatches.swatchKey(slot,label),{label,slot});
+      }
     });
     panel.hidden=!labels.size;
     controls.replaceChildren();
     if(!labels.size){ closeColorPicker(); return; }
     if(swatchPicking&&!labels.has(swatchPicking.key))closeColorPicker();
     const urls=swatchPhotos(), previews=new Map(), auto=[];
-    for(const [key,label] of labels){
+    const other=document.createElement('details');
+    const summary=document.createElement('summary');summary.textContent='Other options · manually assign a color';summary.style.cssText='font-size:11px;color:var(--gray);cursor:pointer;margin-top:10px';
+    other.appendChild(summary);
+    for(const [key,{label,slot}] of labels){
       const manual=swatchEdits.get(key), reference=ColorSwatches.reference(label);
       const row=document.createElement('div');row.className='swatch-admin-row';
       const dot=document.createElement('span');dot.className='swatch-admin-dot';dot.style.backgroundColor=manual||reference||'transparent';
-      const meta=document.createElement('span');meta.className='swatch-admin-meta';meta.textContent=label;
+      const meta=document.createElement('span');meta.className='swatch-admin-meta';meta.textContent=label+(slot===2?'':' · '+(slot===1?'Size':'Style'));
       const source=document.createElement('span');source.className='swatch-admin-source';
       source.textContent=manual?'Manual · '+manual:reference?'Auto · sampling photo…':'Text option · choose photo to make a swatch';
       meta.appendChild(source);
@@ -644,20 +652,22 @@
       if(manual){
         const reset=document.createElement('button');reset.type='button';reset.className='btn outline';reset.textContent='Use auto';
         reset.onclick=()=>{swatchEdits.delete(key);refreshColorSwatches();};row.appendChild(reset);
-      }else if(reference){auto.push(label);previews.set(label,{dot,source,reference});}
-      controls.appendChild(row);
+      }else if(reference){auto.push(label);previews.set(key,{dot,source,reference,label});}
+      if(manual||reference||slot===2)controls.appendChild(row);else other.appendChild(row);
     }
+    if(other.children.length>1)controls.appendChild(other);
     if(auto.length){
       ColorSwatches.extract(urls,auto,colors=>{
         if(token!==swatchRenderToken)return;
-        for(const [label,preview] of previews){
+        for(const preview of previews.values()){
+          const label=preview.label;
           if(ColorSwatches.validHex(colors[label])){
             preview.dot.style.backgroundColor=colors[label];preview.source.textContent='Auto · photo '+colors[label];
           }
         }
       }).then(colors=>{
         if(token!==swatchRenderToken)return;
-        for(const [label,preview] of previews)if(!colors[label])preview.source.textContent='Approximate · pick from photo to correct';
+        for(const preview of previews.values())if(!colors[preview.label])preview.source.textContent='Approximate · pick from photo to correct';
       }).catch(()=>{});
     }
   }
@@ -743,7 +753,7 @@
   // ── Image preview ─────────────────────────────────────────────
   document.addEventListener('input', e => {
     if (e.target.id === 'ed-images') updateImgPreview();
-    if (e.target.matches('#variant-rows input[aria-label="Color"]')) scheduleColorSwatches();
+    if (e.target.matches('#variant-rows input[aria-label="Color"],#variant-rows input[aria-label="Style"],#variant-rows input[aria-label="Size"]')) scheduleColorSwatches();
     if (e.target.id === 'ed-price') updateDiscountPreview();
   });
   function updateImgPreview() {

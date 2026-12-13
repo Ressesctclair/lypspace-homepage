@@ -60,3 +60,50 @@ test('storefront renders real colors as accessible circles and keeps size, style
 test('green product photos may be turquoise-green rather than a generic CSS green',()=>{
  expect(C.choose([image(58,147,130)],'GREEN')).toBe('#3a9382');
 });
+test('styles containing only color names are treated as a color selector, not real style names',()=>{
+ expect(C.isColorGroup('Style',[{value:'Light green'},{value:'Dark green'}])).toBe(true);
+ expect(C.isColorGroup('Style',[{value:'Oval diamond ring'},{value:'Heart diamond ring'}])).toBe(false);
+ expect(C.isColorGroup('Style',[{value:'Blue'},{value:'Long sleeve'}])).toBe(false);
+ expect(C.isColorGroup('Size',[{value:'S'},{value:'M'}])).toBe(false);
+});
+test('light and dark green sampling distinguishes the actual shades in product photos',()=>{
+ const photos=[image(190,211,132),image(55,98,62)];
+ expect(C.choose(photos,'Light green')).toBe('#bed384');
+ expect(C.choose(photos,'Dark green')).toBe('#37623e');
+});
+test('style photo corrections stay on the style and preserve regular Color corrections',()=>{
+ const v={option1_value:'S',option2_name:'Color',option2_value:'Blue',option3_name:'Style',option3_value:'Light green',price:88.23,qty:3};
+ const p=P.merge({price:88.23,variants:[v]},{admin_variants:[{...v,swatch_color:'#123456',style_swatch_color:'#bed384'}]});
+ expect(p.variants[0]).toMatchObject({swatch_color:'#123456',style_swatch_color:'#bed384',price:88.23,qty:3});
+});
+test('any actual color name becomes a circle, even if saved in Size or Style; non-color choices remain text',()=>{
+ const fs=require('fs'),vm=require('vm');
+ const html=fs.readFileSync(require.resolve('../product.html'),'utf8');
+ const a=html.indexOf('function renderOptButton('),b=html.indexOf('const renderOptGroup',a);
+ const c={ColorSwatches:C,esc:x=>String(x)};
+ vm.createContext(c);vm.runInContext(html.slice(a,b),c);
+ expect(c.renderOptButton('Style',{value:'Light green',qty:3})).toContain('color-swatch');
+ expect(c.renderOptButton('Size',{value:'BLUE',qty:3})).toContain('color-swatch');
+ expect(c.renderOptButton('Style',{value:'WHITE COLOR',qty:3})).toContain('color-swatch');
+ expect(c.renderOptButton('Style',{value:'Oval Diamond Ring with gold U-prong',qty:3})).not.toContain('color-swatch');
+ expect(c.renderOptButton('Size',{value:'M',qty:3})).not.toContain('color-swatch');
+ expect(c.renderOptButton('Other',{value:'Ocean fabric',swatch:'#447788',qty:3})).toContain('color-swatch');
+});
+test('manual corrections from all three fields persist independently',()=>{
+ const fs=require('fs'),vm=require('vm');
+ const html=fs.readFileSync(require.resolve('../admin-products.html'),'utf8');
+ const first=html.indexOf('  function getVariants()'),last=html.indexOf('  // ── Photo color sampling',first);
+ const rows=[['BLUE','White','Light green','3','88.23','']].map(values=>({querySelectorAll:()=>values.map(value=>({value})),dataset:{}}));
+ const c={ColorSwatches:C,swatchEdits:new Map([[C.swatchKey(1,'BLUE'),'#123456'],[C.swatchKey(2,'White'),'#f0f0e9'],[C.swatchKey(3,'Light green'),'#bed384']]),
+ document:{getElementById:()=>({value:'88.23'}),querySelectorAll:()=>rows}};
+ vm.createContext(c);vm.runInContext(html.slice(first,last),c);
+ const v=JSON.parse(JSON.stringify(c.getVariants()))[0];
+ expect(v).toMatchObject({option1_value:'BLUE',option2_value:'White',option3_value:'Light green',size_swatch_color:'#123456',swatch_color:'#f0f0e9',style_swatch_color:'#bed384',admin_price:88.23,qty:3});
+});
+test('swatches are filled edge to edge; selection has no black border or empty ring',()=>{
+ const fs=require('fs');const html=fs.readFileSync(require.resolve('../product.html'),'utf8');
+ const normal=html.match(/\.var-btn\.color-swatch\s*\{([^}]+)\}/)[1];
+ const active=html.match(/\.var-btn\.color-swatch\.active\s*\{([^}]+)\}/)[1];
+ expect(normal).toContain('padding:0');expect(normal).toContain('border:0');expect(normal).toContain('background:var(--swatch-color)');
+ expect(active).toContain('border:0');expect(active).toContain('padding:0');expect(active).not.toContain('var(--black)');
+});

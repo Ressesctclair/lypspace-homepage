@@ -20,20 +20,26 @@
   const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
   const hex=(r,g,b)=>'#'+[r,g,b].map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
   function reference(value){
-    const n=normalize(value);
+    const n=normalize(value).replace(/^colou?r\s*:?\s+/, '').replace(/\s+colou?r$/, '');
     if(Object.hasOwn(names,n))return names[n];
     if(n==='off white')return names.offwhite;
     if(n==='rose gold')return '#c88f7d';
     if(n==='navy blue')return names.navy;
     if(n==='sky blue')return names.sky;
     if(n==='olive green')return names.olive;
-    const m=n.match(/^(light|pale|baby|dark|deep|bright|royal|dusty|pastel) (\w+)$/);
+    if(['light green','pale green','lightgreen','浅绿色','浅绿','淡绿色'].includes(n))return '#b7d28b';
+    if(['dark green','deep green','darkgreen','深绿色','深绿'].includes(n))return '#356a40';
+    const m=n.match(/^(light|pale|baby|dark|deep|bright|royal|dusty|pastel)\s*(\w+)$/);
     if(!m||!Object.hasOwn(names,m[2])||!validHex(names[m[2]]))return null;
     const weight=['light','pale','baby','pastel'].includes(m[1]) ? .38 :['dark','deep'].includes(m[1]) ? -.35 : 0;
     const c=rgb(names[m[2]]);
     return hex(...c.map(v=>weight>0?v+(255-v)*weight:v*(1+weight)));
   }
   const isColorOption=name=>/^(?:colou?r|colou?r name|颜色|顏色)$/i.test(String(name||'').trim());
+  const isSwatch=(value,manual)=>!!reference(value)||validHex(manual);
+  const isColorGroup=(name,options)=>options.length>0&&options.every(o=>isSwatch(o.value,o.swatch));
+  const swatchField=slot=>({1:'size_swatch_color',2:'swatch_color',3:'style_swatch_color'})[slot];
+  const swatchKey=(slot,value)=>(slot===1?'size:':slot===3?'style:':'')+normalize(value);
   function hsl(r,g,b){
     r/=255;g/=255;b/=255;
     const max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min,l=(max+min)/2;
@@ -45,7 +51,7 @@
     }
     return [h,s,l];
   }
-  function similarity(sample,target){
+  function similarity(sample,target,label){
     const [h,s,l]=hsl(...sample),[th,ts,tl]=hsl(...target);
     const dh=Math.min(Math.abs(h-th),360-Math.abs(h-th))/180;
     // Neutral targets use brightness instead of unreliable hue.
@@ -54,6 +60,9 @@
       if(spread>.18||Math.abs(l-tl)>.32)return 0;
       return Math.max(0,1-1.9*Math.abs(l-tl)-1.3*spread);
     }
+    const shade=normalize(label);
+    if(/^(light|pale|baby|pastel)\s*green$|^浅绿|^淡绿/.test(shade) && (l<.46||h<60||h>185))return 0;
+    if(/^(dark|deep)\s*green$|^深绿/.test(shade) && (l>.55||h<60||h>185))return 0;
     if(s<.14||dh>.23||Math.abs(l-tl)>.43)return 0;
     return Math.max(0,1-1.65*dh-.38*Math.abs(s-ts)-.7*Math.abs(l-tl));
   }
@@ -70,7 +79,7 @@
         if(x<width*.08||x>width*.92||y<height*.08||y>height*.92)continue;
         const i=(y*width+x)*4;
         if(data[i+3]<200)continue;
-        const c=[data[i],data[i+1],data[i+2]], match=similarity(c,target);
+        const c=[data[i],data[i+1],data[i+2]], match=similarity(c,target,label);
         if(match<.3)continue;
         const k=c.map(v=>Math.floor(v/24)).join(',');
         const dx=(x-width/2)/width,dy=(y-height/2)/height;
@@ -117,5 +126,5 @@
     }
     return colors;
   }
-  return {reference,normalize,validHex,isColorOption,choose,loadImage,extract,hex};
+  return {reference,normalize,validHex,isColorOption,isSwatch,isColorGroup,swatchField,swatchKey,choose,loadImage,extract,hex};
 });
