@@ -285,7 +285,7 @@ describe('sale price blocks stacking with promo/member discount', () => {
         }
         return {
           select: jest.fn().mockReturnValue({
-            in: jest.fn().mockResolvedValue({ data: table === 'custom_products' ? [{ sale_price: 20 }] : [] }),
+            in: jest.fn().mockResolvedValue({ data: table === 'custom_products' ? [{handle:'floral-set',title:'Floral Set',price:30,sale_price:20,total_qty:10,variants:[]}] : [] }),
           }),
         };
       }),
@@ -548,4 +548,24 @@ describe('action=create-product', () => {
     }, res);
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ total_qty: 3 }));
   });
+});
+
+test('charges the verified combination price and refuses a stale or manipulated amount', async () => {
+  const mockCreate = jest.fn().mockResolvedValue({url:'https://checkout.stripe.com/variant'});
+  Stripe.mockReturnValue({checkout:{sessions:{create:mockCreate}}});
+  const product={handle:'aring-5',title:'ARING',price:60,total_qty:10,variants:[
+    {option1_value:'8',option3_value:'Oval diamond ring',price:60,admin_price:62,qty:10}
+  ]};
+  getSupabase.mockReturnValue({from:jest.fn(table=>({select:jest.fn().mockReturnValue({
+    in:jest.fn().mockResolvedValue({data:table==='custom_products'?[product]:[]}),
+    eq:jest.fn().mockReturnValue({maybeSingle:jest.fn().mockResolvedValue({data:null})})
+  })}))});
+  const body={email:'a@example.com',handle:'aring-5',product_name:'ARING (8 / Oval diamond ring)',variant:['8','','Oval diamond ring'],quantity:2,amount:60};
+  const stale=makeRes();
+  await handler({method:'POST',body},stale);
+  expect(stale.status).toHaveBeenCalledWith(409);
+  expect(mockCreate).not.toHaveBeenCalled();
+  const fresh=makeRes();
+  await handler({method:'POST',body:{...body,amount:62}},fresh);
+  expect(mockCreate.mock.calls[0][0].line_items[0]).toMatchObject({price_data:{unit_amount:6200},quantity:2});
 });

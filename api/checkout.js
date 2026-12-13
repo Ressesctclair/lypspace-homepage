@@ -19,8 +19,8 @@ module.exports = async (req, res) => {
     const map = {};
     (data || []).forEach(r => { map[r.handle] = r; });
     (customData || []).forEach(r => { if (!map[r.handle]) map[r.handle] = r; });
-    // Admin-only variant pricing uses existing site_settings text storage; no schema migration.
-    if (req.query.pw && req.query.pw === process.env.ADMIN_PASSWORD) {
+    // Explicit pricing requests include stored catalog combination prices.
+    if (req.query.pricing === '1' || (req.query.pw && req.query.pw === process.env.ADMIN_PASSWORD)) {
       const { data: saved, error } = await supabase.from('site_settings')
         .select('key,value').like('key', ADMIN_VARIANT_PREFIX + '%');
       if (error) return res.status(500).json({ error: 'Could not load variant prices' });
@@ -171,6 +171,15 @@ module.exports = async (req, res) => {
   }
 
   if (req.method !== 'POST') return res.status(405).end();
+
+  if (req.body?.action === 'quote-prices') {
+    try {
+      const items=req.body.items;
+      if(!Array.isArray(items)||items.length>100) return res.status(400).json({error:'Invalid cart'});
+      const {quote}=require('./_lib/variant-quote');
+      return res.status(200).json({items:await quote(getSupabase(),items)});
+    } catch(err) { return res.status(409).json({error:err.message}); }
+  }
 
   const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
   const resend = new Resend(process.env.RESEND_API_KEY);
@@ -429,17 +438,31 @@ module.exports = async (req, res) => {
     };
   }
 
+  // Re-read live prices immediately before creating a Stripe payment session.
+  let verifiedSale = false;
+  const quoteItems = items && Array.isArray(items) && items.length
+    ? items.map(i=>({...i, name:i.price_data?.name, price:i.price_data?.amount}))
+    : [{handle:req.body.handle,variant:req.body.variant,name:product_name,price:amount,qty:quantity,price_id}];
+  let verified;
+  if (quoteItems.some(i=>i.handle&&!i.price_id)) {
+    try {
+      verified=await require('./_lib/variant-quote').quote(getSupabase(),quoteItems);
+      verifiedSale=verified.some(i=>i.onSale);
+      if (quoteItems.some((i,index)=>i.handle&&!i.price_id&&Math.round(Number(i.price)*100)!==Math.round(verified[index].price*100)))
+        return res.status(409).json({error:'Price updated. Please review the current price and try again.'});
+    } catch(err) { return res.status(409).json({error:err.message}); }
+  }
   let line_items;
   if (items && Array.isArray(items) && items.length) {
-    line_items = items.map(i => {
+    line_items = items.map((i, idx) => {
       if (i.price_id) return { price: i.price_id, quantity: Math.max(1, parseInt(i.quantity) || 1) };
-      if (i.price_data) return dynamicLineItem(i.price_data.name, i.price_data.amount, i.quantity);
+      if (i.price_data) return dynamicLineItem(i.price_data.name, verified?.[idx]?.price ?? i.price_data.amount, i.quantity);
       return null;
     }).filter(Boolean);
   } else if (price_id) {
     line_items = [{ price: price_id, quantity: Math.max(1, parseInt(quantity) || 1) }];
   } else if (amount && product_name) {
-    line_items = [dynamicLineItem(product_name, amount, quantity)];
+    line_items = [dynamicLineItem(product_name, verified?.[0]?.price ?? amount, quantity)];
   } else {
     return res.status(400).json({ error: 'price_id, items, or amount+product_name required' });
   }
@@ -493,7 +516,7 @@ module.exports = async (req, res) => {
     }
   }
 
-  const onSale = await anyHandleOnSale(saleHandles);
+  const onSale = verifiedSale || await anyHandleOnSale(saleHandles);
 
   if (!onSale && promotion_code_id) {
     params.discounts = [{ promotion_code: promotion_code_id }];

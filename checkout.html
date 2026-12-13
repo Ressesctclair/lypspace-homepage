@@ -114,9 +114,12 @@
     const isCart = params.get('cart') === '1';
     const priceId = params.get('price_id');
     const productName = params.get('name') || 'Product';
-    const amount = parseFloat(params.get('amount') || '0');
+    let amount = parseFloat(params.get('amount') || '0');
     const qty = parseInt(params.get('qty') || '1', 10);
     const singleHandle = params.get('handle');
+    let singleVariant = null;
+    try { singleVariant = JSON.parse(params.get('variant') || 'null'); } catch {}
+    let singleOnSale = false;
     const isDynamic = !priceId && amount > 0;
     const nameEl = document.getElementById('product-name');
     const btn = document.getElementById('checkout-btn');
@@ -210,6 +213,7 @@
     function tr(k) { return window.i18n ? window.i18n.t(k) : k; }
     function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
+    function renderOrderSummary() {
     if (isCart) {
       const cartItems = Cart.getItems();
       if (!cartItems.length) {
@@ -234,6 +238,9 @@
       nameEl.textContent = decodeURIComponent(productName) + (qty > 1 ? ' × ' + qty : '') + priceLabel;
     }
 
+    }
+    renderOrderSummary();
+
     let promoCodeId = null;
     let appliedCouponCode = null;
     let appliedCouponDiscount = null; // { type: 'percent'|'amount', value, currency? }
@@ -241,36 +248,33 @@
 
     let hasSaleItem = false;
 
-    async function checkForSaleItems() {
-      const handles = isCart
-        ? Cart.getItems().map(i => i.handle).filter(Boolean)
-        : (singleHandle ? [singleHandle] : []);
-      if (!handles.length) return;
-      try {
-        const r = await fetch('/api/checkout?action=inventory');
-        if (!r.ok) return;
-        const { inventory } = await r.json();
-        hasSaleItem = handles.some(h => {
-          const ov = inventory[h];
-          // Only checks sale_price > 0, not sale_price < price: this function doesn't have access to the
-          // authoritative price for catalog products (which may live in the static products.json, not this
-          // table). The admin UI (admin-products.html saveProduct()) prevents sale_price >= price from ever
-          // being saved, which is what keeps this simplification safe.
-          return ov && ov.sale_price != null && ov.sale_price > 0;
-        });
-        if (hasSaleItem) {
-          const couponInput = document.getElementById('coupon');
-          const applyBtn = document.querySelector('.btn-apply');
-          couponInput.disabled = true;
-          applyBtn.disabled = true;
-          couponInput.placeholder = 'Not available on sale items';
-          const msgEl = document.getElementById('discount-msg');
-          msgEl.textContent = 'Discount pricing — coupon codes and member discount don\'t apply to sale items.';
-          msgEl.className = 'discount-msg';
-        }
-      } catch {
-        // best-effort UX hint only — server enforces this regardless
+    async function refreshCheckoutPrices() {
+      if (isCart) await Cart.refreshPrices();
+      else if (singleHandle && !priceId) {
+        const [q] = await Cart.quotePrices([{handle:singleHandle,variant:singleVariant,name:productName,price:amount,qty}]);
+        amount=q.price; singleVariant=q.variant; singleOnSale=q.onSale;
       }
+      renderOrderSummary();
+      const wasOnSale=hasSaleItem;
+      hasSaleItem = isCart ? Cart.getItems().some(i=>i.onSale) : singleOnSale;
+      if(wasOnSale&&!hasSaleItem) {
+        document.getElementById('coupon').disabled=false;
+        document.querySelector('.btn-apply').disabled=false;
+        document.getElementById('coupon').placeholder='';
+        document.getElementById('discount-msg').textContent='';
+      }
+      if (hasSaleItem) {
+        promoCodeId=null; appliedCouponCode=null; appliedCouponDiscount=null; activeDiscount=null;
+        document.getElementById('coupon').disabled=true;
+        document.querySelector('.btn-apply').disabled=true;
+        document.getElementById('coupon').placeholder='Not available on sale items';
+        const msg=document.getElementById('discount-msg');
+        msg.textContent="Discount pricing — coupon codes and member discount don't apply to sale items.";
+        msg.className='discount-msg';
+      }
+    }
+    async function checkForSaleItems() {
+      try { await refreshCheckoutPrices(); } catch(err) { console.warn(err.message); }
     }
     const saleItemsCheckPromise = checkForSaleItems();
 
@@ -387,6 +391,7 @@
       btn.disabled = true;
       btn.textContent = tr('co_redirecting');
       try {
+        await refreshCheckoutPrices();
         const body = {
           email,
           shipping_name: shipName, shipping_street: shipStreet, shipping_city: shipCity,
@@ -396,11 +401,12 @@
           body.items = Cart.getItems().map(i =>
             i.price_id
               ? { price_id: i.price_id, handle: i.handle, quantity: i.qty }
-              : { price_data: { name: i.name, amount: i.price }, handle: i.handle, quantity: i.qty }
+              : { price_data: { name: i.name, amount: i.price }, handle: i.handle, variant: i.variant, quantity: i.qty }
           );
         } else if (isDynamic) {
           body.product_name = decodeURIComponent(productName);
           body.amount = amount;
+          body.variant = singleVariant;
           body.quantity = qty;
           if (singleHandle) body.handle = singleHandle;
         } else {
@@ -437,7 +443,7 @@
       if (typeof paypal_sdk === 'undefined') return;
 
       function getPayPalAmount() {
-        const base = isCart ? Cart.total() : parseFloat(params.get('amount') || '0') * qty;
+        const base = isCart ? Cart.total() : amount * qty;
         let discounted = base;
         if (activeDiscount === 'coupon' && appliedCouponDiscount) {
           discounted = appliedCouponDiscount.type === 'percent'
@@ -451,7 +457,7 @@
 
       paypal_sdk.Buttons({
         style: { layout: 'horizontal', color: 'gold', shape: 'rect', label: 'paypal', height: 45 },
-        createOrder: function(data, actions) {
+        createOrder: async function(data, actions) {
           const email = document.getElementById('email').value.trim();
           if (!email) { alert(tr('co_email_req')); return Promise.reject(); }
           const shipName = document.getElementById('ship-name').value.trim();
@@ -465,6 +471,7 @@
             alert('Please fill in your shipping address.');
             return Promise.reject();
           }
+          try { await refreshCheckoutPrices(); } catch(err) { alert(err.message); throw err; }
           const amount = getPayPalAmount();
           if (parseFloat(amount) <= 0) return Promise.reject();
           return actions.order.create({

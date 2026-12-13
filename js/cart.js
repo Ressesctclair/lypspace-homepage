@@ -18,6 +18,23 @@
     }
   }
 
+  async function quotePrices(items) {
+    if (!items.some(i => i.handle && !i.price_id)) return items;
+    const r = await fetch('/api/checkout', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'quote-prices',items})});
+    const d = await r.json();
+    if (!r.ok || !Array.isArray(d.items) || d.items.length !== items.length) throw new Error(d.error || 'Could not verify current prices');
+    return items.map((item,index) => item.handle && !item.price_id ? {...item,...d.items[index]} : item);
+  }
+
+  async function refreshPrices() {
+    const before = getItems();
+    const after = await quotePrices(before);
+    if (JSON.stringify(getItems()) !== JSON.stringify(before)) return refreshPrices();
+    if (JSON.stringify(after) !== JSON.stringify(before)) setItems(after);
+    return after;
+  }
+
   function _esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
@@ -33,6 +50,7 @@
     sidebar.classList.remove('preloading');
     void sidebar.offsetWidth;
     sidebar.classList.add('open');
+    refreshPrices().catch(err => console.warn(err.message));
   }
 
   function closeCart() {
@@ -41,10 +59,10 @@
     document.body.style.overflow = '';
   }
 
-  function goCheckout() {
+  async function goCheckout() {
     if (!getItems().length) return;
-    closeCart();
-    location.href = '/checkout?cart=1';
+    try { await refreshPrices(); closeCart(); location.href = '/checkout?cart=1'; }
+    catch(err) { alert(err.message); }
   }
 
   function _render() {
@@ -189,7 +207,13 @@
       if (typeof paypal === 'undefined') return;
       paypal.Buttons({
         style: { layout: 'horizontal', color: 'gold', shape: 'rect', label: 'paypal', height: 45 },
-        createOrder: function (data, actions) {
+        createOrder: async function (data, actions) {
+          const before=window.Cart.total();
+          try { await refreshPrices(); } catch(err) { alert(err.message); throw err; }
+          if (before!==window.Cart.total()) {
+            alert('Price updated. Please review the cart and try again.');
+            throw new Error('Cart price updated');
+          }
           var amount = window.Cart.total().toFixed(2);
           if (parseFloat(amount) <= 0) return;
           return actions.order.create({
@@ -246,8 +270,16 @@
     var expressEl = _stripeElements.create('expressCheckout', { buttonHeight: 44 });
     expressEl.mount('#_crt-stripe');
     _stripeExpressAmount = initAmount;
-    expressEl.on('confirm', function () {
+    expressEl.on('confirm', async function (event) {
+      const before = window.Cart.total();
+      try { await refreshPrices(); }
+      catch(err) { alert(err.message); if(event?.paymentFailed) event.paymentFailed({reason:'fail'}); return; }
       var currentAmount = window.Cart.total();
+      if (before !== currentAmount) {
+        alert('Price updated. Please review the cart and try again.');
+        if(event?.paymentFailed) event.paymentFailed({reason:'fail'});
+        return;
+      }
       _stripeElements.submit().then(function (result) {
         if (result.error) { console.error(result.error); return; }
         fetch('https://pro.lypspace.digital/api/payment-intent', {
@@ -282,14 +314,15 @@
   window.Cart = {
     add: function (item) {
       var items = getItems();
-      var key = item.price_id + '||' + item.name;
-      var idx = items.findIndex(function (i) { return i._key === key; });
+      var key = (item.handle || item.price_id) + '||' + item.name;
+      var idx = items.findIndex(function (i) { return i._key === key || (i.handle && i.handle===item.handle && i.name===item.name); });
       if (idx >= 0) {
         items[idx].qty += (item.qty || 1);
         items[idx].price = item.price;
         items[idx].handle = item.handle;
+        items[idx].variant = item.variant;
       } else {
-        items.push({ price_id: item.price_id, handle: item.handle, name: item.name, price: item.price, qty: item.qty || 1, _key: key });
+        items.push({ price_id: item.price_id, handle: item.handle, variant: item.variant, name: item.name, price: item.price, qty: item.qty || 1, _key: key });
       }
       setItems(items);
       openCart();
@@ -312,6 +345,8 @@
       return getItems().reduce(function (s, i) { return s + i.price * i.qty; }, 0);
     },
     getItems: getItems,
+    quotePrices: quotePrices,
+    refreshPrices: refreshPrices,
     clear: function () { setItems([]); },
     open: openCart,
     close: closeCart,

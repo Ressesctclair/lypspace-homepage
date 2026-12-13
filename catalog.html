@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Catalog — LYP SPACE</title>
   <script src="/js/i18n.js" defer></script>
+  <script src="/js/variant-pricing.js" defer></script>
   <script src="/js/cart.js" defer></script>
   <script src="/js/media-type.js" defer></script>
   <style>
@@ -172,7 +173,7 @@
     async function loadProducts() {
       const [prodRes, invRes, customRes] = await Promise.all([
         fetch('/products.json'),
-        fetch('/api/checkout?action=inventory').catch(() => null),
+        fetch('/api/checkout?action=inventory&pricing=1').catch(() => null),
         fetch('/api/checkout?action=products' + (localStorage.getItem('lypspace_admin_pw') ? '&pw=' + encodeURIComponent(localStorage.getItem('lypspace_admin_pw')) : '')).catch(() => null)
       ]);
       allProducts = await prodRes.json();
@@ -187,14 +188,7 @@
         const inv = await invRes.json();
         inventoryMap = inv.inventory || {};
       }
-      allProducts = allProducts.map(p => {
-        const ov = inventoryMap[p.handle] || {};
-        return {
-          ...p,
-          price: ov.price != null ? ov.price : p.price,
-          sale_price: ov.sale_price != null ? ov.sale_price : (p.sale_price ?? null),
-        };
-      });
+      allProducts = allProducts.map(p => VariantPricing.merge(p, inventoryMap[p.handle] || {}));
       allProducts.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
       buildFilters();
       render();
@@ -272,19 +266,16 @@
       }
       grid.innerHTML = pageProducts.map(p => {
         const img = MediaType.pickCoverUrl(p.images);
-        const price = p.price > 0 ? '$' + p.price.toFixed(2) : '';
-        const soldOut = isSoldOut(p);
-        const onSale = p.price > 0 && p.sale_price != null && p.sale_price > 0 && p.sale_price < p.price;
-        const pct = onSale ? Math.round((1 - p.sale_price / p.price) * 100) : 0;
-        let priceHtml = '';
-        if (price) {
-          if (soldOut) {
-            priceHtml = `<p class="product-price"><s>${price}</s></p>`;
-          } else if (onSale) {
-            priceHtml = `<p class="product-price"><s class="price-original">${price}</s> <span class="price-discount-pct">${pct}% OFF</span> <span class="price-sale">$${p.sale_price.toFixed(2)}</span></p>`;
-          } else {
-            priceHtml = `<p class="product-price">${price}</p>`;
-          }
+        const low = VariantPricing.summary(p);
+        const varied = low.varied;
+        const price = low.base > 0 ? '$' + low.base.toFixed(2) : '';
+        const pct = low.onSale ? Math.round((1-low.amount/low.base)*100) : 0;
+        let priceHtml='';
+        if(price) {
+          if(soldOut) priceHtml=`<p class="product-price"><s>$${low.amount.toFixed(2)}</s></p>`;
+          else if(varied) priceHtml=`<p class="product-price">From $${low.amount.toFixed(2)}</p>`;
+          else if(low.onSale) priceHtml=`<p class="product-price"><s class="price-original">${price}</s> <span class="price-discount-pct">${pct}% OFF</span> <span class="price-sale">$${low.amount.toFixed(2)}</span></p>`;
+          else priceHtml=`<p class="product-price">${price}</p>`;
         }
         return `<a href="/product?h=${p.handle}${backQS ? '&' + backQS : ''}" class="product-card">
           <div class="product-image">

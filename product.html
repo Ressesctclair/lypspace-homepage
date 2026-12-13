@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Product — LYP SPACE</title>
   <script src="/js/i18n.js" defer></script>
+  <script src="/js/variant-pricing.js" defer></script>
   <script src="/js/cart.js" defer></script>
   <script src="/js/pannable.js" defer></script>
   <script src="/js/media-type.js" defer></script>
@@ -239,7 +240,7 @@
       if (!handle) { showNotFound(); return; }
       const [prodRes, invRes, customRes] = await Promise.all([
         fetch('/products.json'),
-        fetch('/api/checkout?action=inventory').catch(() => null),
+        fetch('/api/checkout?action=inventory&pricing=1').catch(() => null),
         fetch('/api/checkout?action=products' + (localStorage.getItem('lypspace_admin_pw') ? '&pw=' + encodeURIComponent(localStorage.getItem('lypspace_admin_pw')) : '')).catch(() => null)
       ]);
       const products = await prodRes.json();
@@ -258,21 +259,8 @@
       }
       const override = invMap[handle] || {};
       soldOut = 'in_stock' in override ? !override.in_stock : (product.total_qty <= 0);
-      if (override.price != null) product.price = override.price;
-      product.sale_price = override.sale_price != null ? override.sale_price : (product.sale_price ?? null);
+      product = VariantPricing.merge(product, override);
       if (override.description) product.description = override.description;
-      if (override.variant_qtys) {
-        const knownValues = new Set(product.variants.map(v => v.option1_value));
-        product.variants = product.variants.map(v => ({
-          ...v,
-          qty: override.variant_qtys[v.option1_value] ?? v.qty
-        }));
-        Object.keys(override.variant_qtys).forEach(sizeVal => {
-          if (!knownValues.has(sizeVal)) {
-            product.variants.push({ option1_name: 'SIZE', option1_value: sizeVal, price: product.price, qty: override.variant_qtys[sizeVal] });
-          }
-        });
-      }
 
       document.title = product.title + ' — LYP SPACE';
       document.getElementById('bc-name').textContent = product.title;
@@ -280,25 +268,17 @@
       attachWheelScroll();
     }
 
-    function isOnSale() {
-      return product.price > 0 && product.sale_price != null && product.sale_price > 0 && product.sale_price < product.price;
-    }
-
-    function discountPct() {
-      return Math.round((1 - product.sale_price / product.price) * 100);
-    }
-
     function currentPrice() {
-      const base = selectedVariant ? selectedVariant.price : product.price;
-      if (isOnSale()) return +(base * (product.sale_price / product.price)).toFixed(2);
-      return base;
+      return VariantPricing.price(product, selectedVariant).amount;
     }
 
-    function priceDisplayHtml(base) {
+    function priceDisplayHtml(variant) {
+      const {base, amount, onSale, varied} = variant ? VariantPricing.price(product, variant) : VariantPricing.summary(product);
       if (base <= 0) return 'Contact for price';
-      if (!isOnSale()) return '$' + base.toFixed(2) + ' USD';
-      const salePrice = +(base * (product.sale_price / product.price)).toFixed(2);
-      return `<s class="price-original">$${base.toFixed(2)}</s> <span class="price-discount-pct">${discountPct()}% OFF</span> <span class="price-sale">$${salePrice.toFixed(2)} USD</span>`;
+      if (varied) return 'From $' + amount.toFixed(2) + ' USD';
+      if (!onSale) return '$' + amount.toFixed(2) + ' USD';
+      const pct = Math.round((1 - amount / base) * 100);
+      return `<s class="price-original">$${base.toFixed(2)}</s> <span class="price-discount-pct">${pct}% OFF</span> <span class="price-sale">$${amount.toFixed(2)} USD</span>`;
     }
 
     let currentImgIndex = 0;
@@ -338,7 +318,7 @@
     function renderProduct() {
       const hasVariants = product.variants && product.variants.length > 0;
       const hasImages = product.images && product.images.length > 0;
-      const price = priceDisplayHtml(product.price);
+      const price = priceDisplayHtml(null);
 
       // Build option groups — normalise fragmented size names like "S/M/L" → "SIZE"
       const optGroups = {};
@@ -645,8 +625,7 @@
           }
         }
       }
-      const base = selectedVariant ? selectedVariant.price : product.price;
-      document.getElementById('price-display').innerHTML = priceDisplayHtml(base);
+      document.getElementById('price-display').innerHTML = priceDisplayHtml(selectedVariant);
       const err = document.getElementById('variant-err');
       if (err) err.style.display = 'none';
       checkQtyWarning();
@@ -701,6 +680,7 @@
       const p = currentPrice();
       Cart.add({
         handle: product.handle,
+        variant: selectedVariant ? VariantPricing.tuple(selectedVariant) : null,
         name: product.title + getVariantLabel(),
         price: p,
         qty,
@@ -731,7 +711,7 @@
       if (!validateVariant()) return;
       const p = currentPrice();
       const name = encodeURIComponent(product.title + getVariantLabel());
-      window.location.href = `/checkout?name=${name}&amount=${p}&qty=${qty}&handle=${encodeURIComponent(product.handle)}`;
+      window.location.href = `/checkout?name=${name}&amount=${p}&qty=${qty}&handle=${encodeURIComponent(product.handle)}&variant=${encodeURIComponent(JSON.stringify(selectedVariant ? VariantPricing.tuple(selectedVariant) : null))}`;
     }
 
     function showNotFound() {

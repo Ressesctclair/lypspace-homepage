@@ -435,13 +435,13 @@
       known.add(key(v));
       addVariantRow(v.option1_value || '', v.option2_value || '', v.option3_value || '',
         prior?.qty ?? varQtys[v.option1_value] ?? v.qty,
-        prior?.admin_price ?? v.price ?? p.price, prior?.admin_sale_price ?? '', true);
+        prior?.admin_price ?? ((ov.price != null && Number(v.price)===Number(p.price)) ? ov.price : v.price) ?? p.price, prior?.admin_sale_price ?? '', true, v.price, ov.price ?? p.price);
     });
     saved.forEach(v => {
       if (known.has(key(v))) return;
       known.add(key(v));
       addVariantRow(v.option1_value || '', v.option2_value || '', v.option3_value || '', v.qty,
-        v.admin_price, v.admin_sale_price);
+        v.admin_price, v.admin_sale_price, false, v.price, ov.price ?? p.price);
     });
     Object.keys(varQtys).forEach(sizeVal => {
       if (!(p.variants || []).some(v => v.option1_value === sizeVal) &&
@@ -531,7 +531,11 @@
       const styleVal = inputs[2].value.trim();
       const qty = parseInt(inputs[3].value) || 0;
       if (!sizeVal && !colorVal && !styleVal) return;
-      const admin_price = inputs[4].value.trim() === '' ? price : Number(inputs[4].value);
+      let admin_price = inputs[4].value.trim() === '' ? price : Number(inputs[4].value);
+      // Rows still using the old base follow changes to the product-wide price;
+      // explicitly different combination prices remain independent.
+      if (row.dataset?.basePrice !== undefined && admin_price === Number(row.dataset.basePrice) &&
+          price !== Number(row.dataset.basePrice)) admin_price = price;
       const admin_sale_price = inputs[5].value.trim() === '' ? null : Number(inputs[5].value);
       if (!Number.isFinite(admin_price) || admin_price < 0) throw new Error('Variant price must be a non-negative number');
       if (admin_sale_price !== null && (!Number.isFinite(admin_sale_price) || admin_sale_price < 0 || admin_sale_price >= admin_price)) {
