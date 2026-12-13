@@ -266,6 +266,7 @@
       }
       grid.innerHTML = pageProducts.map(p => {
         const img = MediaType.pickCoverUrl(p.images);
+        const soldOut = isSoldOut(p);
         const low = VariantPricing.summary(p);
         const varied = low.varied;
         const price = low.base > 0 ? '$' + low.base.toFixed(2) : '';
