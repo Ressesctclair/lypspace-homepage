@@ -7,12 +7,12 @@
     tan:'#b88a61',khaki:'#a99a67',brown:'#875431',chocolate:'#653e27',coffee:'#714b36',camel:'#bd9467',taupe:'#928174',
     red:'#ce3340',burgundy:'#792d39',wine:'#7c3349',maroon:'#772c36',pink:'#e38fae',rose:'#ce6e88',blush:'#e8a9a3',
     orange:'#e68c3e',coral:'#ea806e',peach:'#f3b699',yellow:'#e8c745',mustard:'#bc8a2a',gold:'#c49b47',champagne:'#e6cc9c',
-    green:'#4c914f',olive:'#80894c',sage:'#93a68d',mint:'#a5d5bf',emerald:'#228458',lime:'#a6c343',teal:'#368d8b',
+    green:'#4c916b',olive:'#80894c',sage:'#93a68d',mint:'#a5d5bf',emerald:'#228458',lime:'#a6c343',teal:'#368d8b',
     blue:'#4273bc',navy:'#243d6e',sky:'#92c5e4',cyan:'#4ebcca',turquoise:'#40b8b1',aqua:'#72c9cb',
     purple:'#8751a6',lavender:'#b8a4d5',lilac:'#c09bd0',violet:'#8653bd',plum:'#774772',
     gray:'#929292',grey:'#929292',silver:'#babdc2',charcoal:'#4e4f52',offwhite:'#eee9de',multicolor:null,
     '黑色':'#202020','白色':'#f4f3ef','米色':'#d4bd9e','棕色':'#875431','褐色':'#875431','咖啡色':'#714b36',
-    '红色':'#ce3340','粉色':'#e38fae','橙色':'#e68c3e','黄色':'#e8c745','绿色':'#4c914f','蓝色':'#4273bc',
+    '红色':'#ce3340','粉色':'#e38fae','橙色':'#e68c3e','黄色':'#e8c745','绿色':'#4c916b','蓝色':'#4273bc',
     '深蓝色':'#243d6e','紫色':'#8751a6','灰色':'#929292','银色':'#babdc2','金色':'#c49b47','香槟色':'#e6cc9c'
   };
   const normalize=v=>String(v??'').trim().toLowerCase().replace(/[-_]+/g,' ').replace(/\s+/g,' ');

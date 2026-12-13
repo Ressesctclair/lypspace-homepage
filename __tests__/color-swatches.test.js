@@ -57,3 +57,6 @@ test('storefront renders real colors as accessible circles and keeps size, style
  expect(c.renderOptButton('Size',{value:'M',qty:2})).not.toContain('color-swatch');
  expect(c.renderOptButton('Color',{value:'Size 6',qty:2})).not.toContain('color-swatch');
 });
+test('green product photos may be turquoise-green rather than a generic CSS green',()=>{
+ expect(C.choose([image(58,147,130)],'GREEN')).toBe('#3a9382');
+});
