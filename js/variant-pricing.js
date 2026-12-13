@@ -25,7 +25,7 @@
       const k=key(v); seen.add(k);
       const row=saved.find(s=>key(s)===k);
       return {...v,price:override.price!=null && Number(v.price)===Number(product.price) ? p.price : v.price,qty:row?.qty ?? override.variant_qtys?.[v.option1_value] ?? v.qty,
-        ...(row ? {admin_price:row.admin_price,admin_sale_price:row.admin_sale_price}: {})};
+        ...(row ? {admin_price:row.admin_price,admin_sale_price:row.admin_sale_price,swatch_color:row.swatch_color}: {})};
     });
     saved.forEach(v=>{if(!seen.has(key(v))) {p.variants.push({...v,price:p.price}); seen.add(key(v));}});
     Object.entries(override.variant_qtys || {}).forEach(([size,qty])=>{

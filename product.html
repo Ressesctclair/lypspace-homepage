@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Product — LYP SPACE</title>
   <script src="/js/i18n.js" defer></script>
+  <script src="/js/color-swatches.js" defer></script>
   <script src="/js/variant-pricing.js" defer></script>
   <script src="/js/cart.js" defer></script>
   <script src="/js/pannable.js" defer></script>
@@ -126,6 +127,12 @@
     .var-btn:hover { border-color: var(--black); }
     .var-btn.active { background: var(--black); border-color: var(--black); color: var(--white); }
     .var-btn.out { opacity: 0.4; cursor: not-allowed; text-decoration: line-through; }
+    .var-btn.color-swatch { width:36px;height:36px;min-width:36px;padding:3px;border-radius:50%;background:transparent;display:inline-flex;align-items:center;justify-content:center;position:relative; }
+    .var-btn.color-swatch.active { background:transparent;border:2px solid var(--black);padding:2px; }
+    .var-btn.color-swatch:focus-visible { outline:2px solid var(--black);outline-offset:3px; }
+    .color-swatch-dot { width:100%;height:100%;border-radius:50%;background:var(--swatch-color);border:1px solid rgba(0,0,0,.13); }
+    .color-swatch.out::after { content:'';position:absolute;width:30px;height:1px;background:var(--black);transform:rotate(-45deg); }
+
 
     /* Qty */
     .qty-group { margin-bottom: 24px; }
@@ -265,6 +272,7 @@
       document.title = product.title + ' — LYP SPACE';
       document.getElementById('bc-name').textContent = product.title;
       renderProduct();
+      hydrateColorSwatches();
       attachWheelScroll();
     }
 
@@ -330,21 +338,21 @@
             const key = normOptName(v.option1_name);
             if (!optGroups[key]) optGroups[key] = [];
             if (!optGroups[key].find(x => x.value === v.option1_value)) {
-              optGroups[key].push({ value: v.option1_value, qty: v.qty, price: v.price });
+              optGroups[key].push({ value: v.option1_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option1_value===v.option1_value && ColorSwatches.validHex(w.swatch_color))?.swatch_color });
             }
           }
           if (v.option2_name && v.option2_value) {
             const key2 = normOptName(v.option2_name);
             if (!opt2Groups[key2]) opt2Groups[key2] = [];
             if (!opt2Groups[key2].find(x => x.value === v.option2_value)) {
-              opt2Groups[key2].push({ value: v.option2_value, qty: v.qty, price: v.price });
+              opt2Groups[key2].push({ value: v.option2_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option2_value===v.option2_value && ColorSwatches.validHex(w.swatch_color))?.swatch_color });
             }
           }
           if (v.option3_name && v.option3_value) {
             const key3 = normOptName(v.option3_name);
             if (!opt3Groups[key3]) opt3Groups[key3] = [];
             if (!opt3Groups[key3].find(x => x.value === v.option3_value)) {
-              opt3Groups[key3].push({ value: v.option3_value, qty: v.qty, price: v.price });
+              opt3Groups[key3].push({ value: v.option3_value, qty: v.qty, price: v.price, swatch: product.variants.find(w=>w.option3_value===v.option3_value && ColorSwatches.validHex(w.swatch_color))?.swatch_color });
             }
           }
         });
@@ -361,13 +369,22 @@
             </div>`;
           }).join('')}</div>` : '';
 
-      const renderOptGroup = (name, opts) =>
+      function renderOptButton(name, o) {
+        const out=o.qty<=0?' out':'';
+        const reference=ColorSwatches.isColorOption(name) ? ColorSwatches.reference(o.value) : null;
+        const manual=ColorSwatches.isColorOption(name) && ColorSwatches.validHex(o.swatch);
+        const common=`data-opt="${esc(name)}" data-val="${esc(o.value)}" onclick="selectVariant(this.dataset.opt,this.dataset.val)"`;
+        if(reference||manual){
+        const color=manual?o.swatch:reference;
+        return `<button type="button" class="var-btn color-swatch${out}" ${common} aria-label="${esc(o.value)}" aria-pressed="false" title="${esc(o.value)}" data-swatch-source="${manual?'manual':'reference'}" style="--swatch-color:${color}"><span class="color-swatch-dot" aria-hidden="true"></span></button>`;
+        }
+        return `<button class="var-btn${out}" ${common}>${esc(o.value)}</button>`;
+    }
+    const renderOptGroup = (name, opts) =>
         `<div class="variant-group">
           <p class="variant-label">${esc(name)}</p>
           <div class="variant-options">
-            ${opts.map(o =>
-              `<button class="var-btn${o.qty <= 0 ? ' out' : ''}" data-opt="${esc(name)}" data-val="${esc(o.value)}" onclick="selectVariant('${esc(name)}','${esc(o.value)}')">${esc(o.value)}</button>`
-            ).join('')}
+            ${opts.map(o=>renderOptButton(name,o)).join('')}
           </div>
         </div>`;
       const variantsHtml = [
@@ -419,6 +436,26 @@
             }
           </div>
         </div>`;
+    }
+
+    async function hydrateColorSwatches() {
+      const buttons=[...document.querySelectorAll('.color-swatch[data-swatch-source="reference"]')];
+      if(!buttons.length) return;
+      const urls=(product.images||[]).filter(url=>!MediaType.isVideoUrl(url));
+      const labels=[...new Set(buttons.map(b=>b.dataset.val))];
+      try {
+        await ColorSwatches.extract(urls,labels,colors=>{
+          buttons.forEach(b=>{
+            const color=colors[b.dataset.val];
+            if(ColorSwatches.validHex(color)){
+              b.style.setProperty('--swatch-color',color);
+              b.dataset.swatchSource='photo';
+              b.title=b.dataset.val;
+            }
+          });
+        });
+      } catch {}
+      buttons.forEach(b=>{if(b.dataset.swatchSource!=='photo')b.title=b.dataset.val+' (approximate color)';});
     }
 
     let _imgScale = 1, _panX = 0, _panY = 0;
@@ -594,6 +631,7 @@
       _selectedOpts[optName] = val;
       document.querySelectorAll(`.var-btn[data-opt="${optName}"]`).forEach(b => {
         b.classList.toggle('active', b.dataset.val === val);
+        if(b.classList.contains('color-swatch')) b.setAttribute('aria-pressed',String(b.dataset.val===val));
       });
       selectedVariant = product.variants.find(v => {
         const k1 = v.option1_value ? normOptName(v.option1_name) : null;
@@ -612,6 +650,7 @@
             _selectedOpts[k2] = selectedVariant.option2_value;
             document.querySelectorAll(`.var-btn[data-opt="${k2}"]`).forEach(b => {
               b.classList.toggle('active', b.dataset.val === selectedVariant.option2_value);
+              if(b.classList.contains('color-swatch')) b.setAttribute('aria-pressed',String(b.dataset.val===selectedVariant.option2_value));
             });
           }
         }
@@ -621,6 +660,7 @@
             _selectedOpts[k3] = selectedVariant.option3_value;
             document.querySelectorAll(`.var-btn[data-opt="${k3}"]`).forEach(b => {
               b.classList.toggle('active', b.dataset.val === selectedVariant.option3_value);
+              if(b.classList.contains('color-swatch')) b.setAttribute('aria-pressed',String(b.dataset.val===selectedVariant.option3_value));
             });
           }
         }
