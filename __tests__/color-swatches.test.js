@@ -107,3 +107,7 @@ test('swatches are filled edge to edge; selection has no black border or empty r
  expect(normal).toContain('padding:0');expect(normal).toContain('border:0');expect(normal).toContain('background:var(--swatch-color)');
  expect(active).toContain('border:0');expect(active).toContain('padding:0');expect(active).not.toContain('var(--black)');
 });
+test('dark green can be an olive shade photographed in the actual product, not generic green',()=>{
+ const photos=[image(197,208,138),image(114,132,63)];
+ expect(C.choose(photos,'Dark green')).toBe('#72843f');
+});

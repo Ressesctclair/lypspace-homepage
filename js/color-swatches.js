@@ -61,8 +61,14 @@
       return Math.max(0,1-1.9*Math.abs(l-tl)-1.3*spread);
     }
     const shade=normalize(label);
-    if(/^(light|pale|baby|pastel)\s*green$|^浅绿|^淡绿/.test(shade) && (l<.46||h<60||h>185))return 0;
-    if(/^(dark|deep)\s*green$|^深绿/.test(shade) && (l>.55||h<60||h>185))return 0;
+    // Green fabrics range from lime/olive to teal; for shade names,
+    // use brightness to distinguish the options without discarding olive hues.
+    const lightGreen=/^(light|pale|baby|pastel)\s*green$|^浅绿|^淡绿/.test(shade);
+    const darkGreen=/^(dark|deep)\s*green$|^深绿/.test(shade);
+    if(lightGreen||darkGreen){
+      if(h<55||h>185||s<.13||(lightGreen&&l<.46)||(darkGreen&&l>.68))return 0;
+      return Math.max(0,1-.85*dh-.35*Math.abs(s-ts)-1.35*Math.abs(l-tl));
+    }
     if(s<.14||dh>.23||Math.abs(l-tl)>.43)return 0;
     return Math.max(0,1-1.65*dh-.38*Math.abs(s-ts)-.7*Math.abs(l-tl));
   }
