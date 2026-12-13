@@ -18,20 +18,28 @@
     }
   }
 
-  async function quotePrices(items) {
+  async function quotePrices(items, allowUnavailable = false) {
     if (!items.some(i => i.handle && !i.price_id)) return items;
     const r = await fetch('/api/checkout', {method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'quote-prices',items})});
+      body:JSON.stringify({action:'quote-prices',items,allowUnavailable})});
     const d = await r.json();
     if (!r.ok || !Array.isArray(d.items) || d.items.length !== items.length) throw new Error(d.error || 'Could not verify current prices');
-    return items.map((item,index) => item.handle && !item.price_id ? {...item,...d.items[index]} : item);
+    return items.map((item,index) => {
+      if (!item.handle || item.price_id) return item;
+      const result=d.items[index];
+      if(result.error) return {...item,priceError:result.error};
+      const {priceError, ...rest}=item;
+      return {...rest,...result};
+    });
   }
 
-  async function refreshPrices() {
+  async function refreshPrices(strict = false) {
     const before = getItems();
-    const after = await quotePrices(before);
-    if (JSON.stringify(getItems()) !== JSON.stringify(before)) return refreshPrices();
+    const after = await quotePrices(before,true);
+    if (JSON.stringify(getItems()) !== JSON.stringify(before)) return refreshPrices(strict);
     if (JSON.stringify(after) !== JSON.stringify(before)) setItems(after);
+    const unavailable = after.find(i=>i.priceError);
+    if(strict && unavailable) throw new Error(unavailable.priceError+' — remove the old item or choose its options again.');
     return after;
   }
 
@@ -61,7 +69,7 @@
 
   async function goCheckout() {
     if (!getItems().length) return;
-    try { await refreshPrices(); closeCart(); location.href = '/checkout?cart=1'; }
+    try { await refreshPrices(true); closeCart(); location.href = '/checkout?cart=1'; }
     catch(err) { alert(err.message); }
   }
 
@@ -86,7 +94,9 @@
       return '<div style="display:flex;justify-content:space-between;align-items:flex-start;padding:16px 0;border-bottom:1px solid #e0e0e0;">' +
         '<div style="flex:1;min-width:0;padding-right:12px;">' +
           '<p style="font-size:13px;line-height:1.5;margin-bottom:4px;">' + _esc(item.name) + '</p>' +
-          '<p style="font-size:13px;color:#6b6b6b;">$' + item.price.toFixed(2) + ' USD</p>' +
+          (item.priceError
+            ? '<p style="font-size:12px;color:#a00;">'+_esc(item.priceError)+'</p><a style="font-size:12px;color:#111;" href="/product?h='+encodeURIComponent(item.handle)+'">Choose options again</a>'
+            : '<p style="font-size:13px;color:#6b6b6b;">$' + item.price.toFixed(2) + ' USD</p>') +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
           '<button onclick="Cart.updateQty(' + i + ',' + (item.qty - 1) + ')" style="width:28px;height:28px;border:1px solid #e0e0e0;background:#fff;cursor:pointer;font-size:15px;line-height:1;font-family:inherit;">−</button>' +
@@ -163,6 +173,7 @@
     _loadStripe(function () {});  // preload SDK early so it's ready when first item is added
     _loadPayPal(function () {});
     if (window.Cart.count() > 0) {
+      refreshPrices().catch(err=>console.warn(err.message));
       _renderPayments();
       _loadStripe(_initStripeExpress);  // returning visitor: items already in cart, init now
     }
@@ -209,7 +220,7 @@
         style: { layout: 'horizontal', color: 'gold', shape: 'rect', label: 'paypal', height: 45 },
         createOrder: async function (data, actions) {
           const before=window.Cart.total();
-          try { await refreshPrices(); } catch(err) { alert(err.message); throw err; }
+          try { await refreshPrices(true); } catch(err) { alert(err.message); throw err; }
           if (before!==window.Cart.total()) {
             alert('Price updated. Please review the cart and try again.');
             throw new Error('Cart price updated');
@@ -272,7 +283,7 @@
     _stripeExpressAmount = initAmount;
     expressEl.on('confirm', async function (event) {
       const before = window.Cart.total();
-      try { await refreshPrices(); }
+      try { await refreshPrices(true); }
       catch(err) { alert(err.message); if(event?.paymentFailed) event.paymentFailed({reason:'fail'}); return; }
       var currentAmount = window.Cart.total();
       if (before !== currentAmount) {
@@ -337,12 +348,13 @@
       if (qty < 1) { items.splice(idx, 1); }
       else { items[idx].qty = qty; }
       setItems(items);
+      refreshPrices().catch(err=>console.warn(err.message));
     },
     count: function () {
       return getItems().reduce(function (s, i) { return s + i.qty; }, 0);
     },
     total: function () {
-      return getItems().reduce(function (s, i) { return s + i.price * i.qty; }, 0);
+      return getItems().reduce(function (s, i) { return s + (i.priceError ? 0 : i.price * i.qty); }, 0);
     },
     getItems: getItems,
     quotePrices: quotePrices,

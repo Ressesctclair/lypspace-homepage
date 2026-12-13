@@ -177,7 +177,7 @@ module.exports = async (req, res) => {
       const items=req.body.items;
       if(!Array.isArray(items)||items.length>100) return res.status(400).json({error:'Invalid cart'});
       const {quote}=require('./_lib/variant-quote');
-      return res.status(200).json({items:await quote(getSupabase(),items)});
+      return res.status(200).json({items:await quote(getSupabase(),items,req.body.allowUnavailable === true)});
     } catch(err) { return res.status(409).json({error:err.message}); }
   }
 

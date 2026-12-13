@@ -31,3 +31,11 @@ test('quote reads the database and returns the actual selected variant amount, e
  expect(q[0]).toEqual({price:62,onSale:false,variant:['8','','Oval diamond ring']});
  await expect(quote(supabase,[{handle:'aring-5',variant:['8','','Oval diamond ring'],qty:100}])).rejects.toThrow('Not enough stock');
 });
+test('a stale ambiguous cart item is flagged without blocking fresh prices for other lines',async()=>{
+ const {quote}=require('../api/_lib/variant-quote');
+ const supabase={from:table=>({select:()=>({in:async()=>({data:table==='custom_products'?[product]:[]})})})};
+ const result=await quote(supabase,[{handle:'aring-5',name:'ARING (8)',price:60,qty:1},
+   {handle:'aring-5',name:'ARING (8 / Oval diamond ring)',price:60,qty:1}],true);
+ expect(result[0].error).toMatch(/reselect/);
+ expect(result[1].price).toBe(62);
+});

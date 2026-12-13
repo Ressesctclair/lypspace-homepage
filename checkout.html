@@ -223,7 +223,7 @@
         nameEl.innerHTML = cartItems.map(i =>
           '<div style="display:flex;justify-content:space-between;padding:4px 0;">' +
           '<span>' + esc(i.name) + (i.qty > 1 ? ' × ' + i.qty : '') + '</span>' +
-          '<span style="color:#555;">$' + (i.price * i.qty).toFixed(2) + '</span>' +
+          '<span style="color:#555;">' + (i.priceError ? esc(i.priceError) : '$'+(i.price * i.qty).toFixed(2)) + '</span>' +
           '</div>'
         ).join('') +
         '<div style="display:flex;justify-content:space-between;border-top:1px solid #e5e5e5;margin-top:10px;padding-top:10px;font-weight:600;">' +
@@ -249,7 +249,7 @@
     let hasSaleItem = false;
 
     async function refreshCheckoutPrices() {
-      if (isCart) await Cart.refreshPrices();
+      if (isCart) { try { await Cart.refreshPrices(true); } catch(err) { renderOrderSummary(); throw err; } }
       else if (singleHandle && !priceId) {
         const [q] = await Cart.quotePrices([{handle:singleHandle,variant:singleVariant,name:productName,price:amount,qty}]);
         amount=q.price; singleVariant=q.variant; singleOnSale=q.onSale;

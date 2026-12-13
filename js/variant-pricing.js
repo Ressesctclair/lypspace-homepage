@@ -49,7 +49,10 @@
     if (Array.isArray(item.variant) && item.variant.length===3) {
       matches=variants.filter(v=>key(v)===JSON.stringify(item.variant.map(x=>String(x??''))));
     } else {
-      matches=variants.filter(v=>product.title+(tuple(v).filter(Boolean).length?' ('+tuple(v).filter(Boolean).join(' / ')+')':'')===item.name);
+      matches=variants.filter(v=>{
+        const values=tuple(v).filter(Boolean);
+        return values.length ? String(item.name||'').endsWith(' ('+values.join(' / ')+')') : product.title===item.name;
+      });
     }
     if(matches.length!==1) throw new Error('Please reselect the product options for '+product.title);
     return matches[0];
